@@ -233,6 +233,13 @@ html[data-fill] body.trek-ui {
   padding: 16px;
 }
 
+/* Near the bottom of the frame the kit flips the menu upward, and then it slid
+   under the pinned top (20) instead (#4 again). Only while a menu is open does the
+   editor clear it: at rest the editor still scrolls beneath the pinned top. */
+.seg-editor:has(.trek-select-trigger[aria-expanded='true']) {
+  z-index: 30;
+}
+
 .seg-range {
   display: flex;
   gap: 12px;
