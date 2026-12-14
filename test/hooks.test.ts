@@ -407,6 +407,22 @@ describe('pdfSectionProvider', () => {
     expect(counts.bookings).toBe(1); // the partner booking is excluded
     expect(counts.stays).toBe(1); // the duplicate join row is folded
   });
+
+  /**
+   * #11: Mahé 3–4 → Praslin 5–9 → Mahé 10–12. end_day_id is the check-out day,
+   * so each hotel's last day is the next leg's first — and it used to count there.
+   */
+  it('counts a stay in the legs where it is slept in, not where it is checked out of', () => {
+    const views = resolveAll([row(1, 3, 4), row(2, 5, 9), row(3, 10, 12)], idx);
+    const stays: HostAccommodation[] = [
+      { id: 1, trip_id: 1, start_day_id: 1002, end_day_id: 1004 }, // Mahé: nights 3–4, out on day 5
+      { id: 2, trip_id: 1, start_day_id: 1004, end_day_id: 1009 }, // Praslin: nights 5–9, out on day 10
+      { id: 3, trip_id: 1, start_day_id: 1009, end_day_id: 1011 }, // Mahé: nights 10–11, out on day 12
+      { id: 4, trip_id: 1, start_day_id: 1011, end_day_id: 1011 }, // day-use room on day 12
+    ];
+
+    expect(views.map((v) => countsForSegment(v, days, [], stays, idx).stays)).toEqual([1, 1, 2]);
+  });
 });
 
 describe('tripCardProvider', () => {

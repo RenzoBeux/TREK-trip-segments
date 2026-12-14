@@ -6,7 +6,7 @@ import {
   MAP_POLYLINE_VERTEX_BUDGET,
   MAP_POLYLINE_WIDTH,
 } from '../../shared/limits';
-import { accommodationSpan, dedupeAccommodations } from '../../shared/filter';
+import { dedupeAccommodations, stayNightSpan } from '../../shared/filter';
 import { safeLabel } from '../../shared/format';
 import { allocateBudget, cleanPath, decimate, isFiniteLatLng } from '../geometry';
 import type { Point } from '../geometry';
@@ -28,21 +28,19 @@ export type NightStops = ReadonlyMap<number, Point>;
 /**
  * Map each night of the trip to the stay that covers it.
  *
- * A stay's `end_day_id` is its CHECK-OUT day (TREK's DayHeadPills marks it so),
- * so it covers the nights of days lo..hi-1; a same-day stay still counts for its
- * one day. Where two stays overlap, the one that started first wins (id as the
+ * Nights come from stayNightSpan, the same rule that decides which leg lists a
+ * stay. Where two stays overlap, the one that started first wins (id as the
  * tiebreak), which keeps the result independent of the host's row order.
  */
 export function buildNightStops(accommodations: readonly HostAccommodation[], idx: DayIndex): Map<number, Point> {
   const stays = dedupeAccommodations(accommodations)
-    .map((stay) => ({ stay, span: accommodationSpan(stay, idx) }))
+    .map((stay) => ({ stay, span: stayNightSpan(stay, idx) }))
     .filter((s) => s.span !== null && isFiniteLatLng(s.stay.place_lat, s.stay.place_lng))
     .sort((a, b) => a.span!.lo - b.span!.lo || a.stay.id - b.stay.id);
 
   const nights = new Map<number, Point>();
   for (const { stay, span } of stays) {
-    const lastNight = Math.max(span!.lo, span!.hi - 1);
-    for (let pos = span!.lo; pos <= lastNight; pos++) {
+    for (let pos = span!.lo; pos <= span!.hi; pos++) {
       if (!nights.has(pos)) nights.set(pos, [stay.place_lat as number, stay.place_lng as number]);
     }
   }

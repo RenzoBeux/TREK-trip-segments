@@ -4,6 +4,7 @@ import {
   countsForSegment,
   dedupeAccommodations,
   reservationSpan,
+  stayNightSpan,
   usableBookings,
 } from '../shared/filter';
 import { nightsBetween } from '../shared/format';
@@ -94,7 +95,7 @@ export async function buildOverview(ctx: PluginContext, tripId: number, trip: Ho
 
 /**
  * One leg's slice of the trip: its days, the bookings that fall inside it, and
- * the stays that overlap it. Returns null when the segment is not on this trip.
+ * the stays with a night inside it. Returns null when the segment is not on this trip.
  *
  * Costs the same 4 reads plus 1 query as the overview.
  */
@@ -155,7 +156,8 @@ export async function buildDetail(
   const stays: DetailStay[] = [];
   for (const stay of dedupeAccommodations(accommodations)) {
     const span = accommodationSpan(stay, idx);
-    if (!span || !spanTouches(span.lo, span.hi, segment)) continue;
+    const nights = stayNightSpan(stay, idx);
+    if (!span || !nights || !spanTouches(nights.lo, nights.hi, segment)) continue;
 
     stays.push({
       id: stay.id,
