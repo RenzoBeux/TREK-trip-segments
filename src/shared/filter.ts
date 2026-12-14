@@ -90,6 +90,19 @@ export function accommodationSpan(stay: HostAccommodation, idx: DayIndex): Span 
   return { lo: Math.min(lo, hi), hi: Math.max(lo, hi) };
 }
 
+/**
+ * The days whose night a stay covers: check-in through the day before check-out.
+ * `end_day_id` is the CHECK-OUT day (TREK's DayHeadPills marks it so); a same-day
+ * stay still covers its one day.
+ *
+ * Which leg a stay belongs to is decided by this, not by accommodationSpan, so the
+ * hotel left on the first morning of a leg is not counted as one of its stays (#11).
+ */
+export function stayNightSpan(stay: HostAccommodation, idx: DayIndex): Span | null {
+  const span = accommodationSpan(stay, idx);
+  return span && { lo: span.lo, hi: Math.max(span.lo, span.hi - 1) };
+}
+
 /** Bookings a user should see, in a stable order, with the stay partners removed. */
 export function usableBookings(reservations: readonly HostReservation[]): HostReservation[] {
   return reservations.filter((r) => !isStayPartnerBooking(r));
@@ -122,7 +135,7 @@ export function countsForSegment(
   }).length;
 
   const stays = dedupeAccommodations(accommodations).filter((a) => {
-    const span = accommodationSpan(a, idx);
+    const span = stayNightSpan(a, idx);
     return span !== null && spanTouches(span.lo, span.hi, view);
   }).length;
 

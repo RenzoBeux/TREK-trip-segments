@@ -471,6 +471,43 @@ describe('overview', () => {
   });
 });
 
+describe('segment detail', () => {
+  // #11: the previous leg's hotel is checked out of on day 6, the first day of
+  // Kyoto, and must not be listed as one of Kyoto's stays.
+  it('lists only the stays with a night inside the leg, with their full dates', async () => {
+    const rows = [
+      { id: 1, trip_id: 1, name: 'Tokyo', tone: 'default', start_day: 1, end_day: 5, created_at: 'x', updated_at: 'x' },
+      { id: 2, trip_id: 1, name: 'Kyoto', tone: 'warn', start_day: 6, end_day: 12, created_at: 'x', updated_at: 'x' },
+    ];
+    const driver = createMockHost({
+      actingUserId: 1,
+      grants: manifest.permissions,
+      trips: {
+        1: {
+          members: [1],
+          data: { id: 1, title: 'Japan', start_date: '2026-04-10', end_date: '2026-04-21' },
+          days: makeDays(12, { startDate: '2026-04-10' }),
+          reservations: [],
+          accommodations: [
+            { id: 1, trip_id: 1, start_day_id: 101, end_day_id: 106, place_name: 'Tokyo hotel' },
+            { id: 2, trip_id: 1, start_day_id: 106, end_day_id: 112, place_name: 'Kyoto ryokan' },
+          ],
+        },
+      },
+      queryResults: { [SQL_LIST]: rows },
+    }).run(asSdkPlugin(plugin));
+
+    const detail = async (id: number) =>
+      JSON.parse(String((await driver.route(ROUTE('/segment-detail'), { query: { tripId: '1', id: String(id) } })).body));
+
+    expect((await detail(1)).stays).toMatchObject([{ placeName: 'Tokyo hotel', fromPos: 1, toPos: 6, nights: 5 }]);
+    expect((await detail(2)).stays).toMatchObject([{ placeName: 'Kyoto ryokan', fromPos: 6, toPos: 12, nights: 6 }]);
+
+    const overview = JSON.parse(String((await driver.route(ROUTE('/overview'), { query: { tripId: '1' } })).body));
+    expect(overview.segments.map((s: { counts: { stays: number } }) => s.counts.stays)).toEqual([1, 1]);
+  });
+});
+
 describe('writes', () => {
   const created = [
     { id: 7, trip_id: 1, name: 'Tokyo', color: '#12ABEF', tone: 'success', start_day: 1, end_day: 5, created_at: 'x', updated_at: 'x' },

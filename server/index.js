@@ -272,6 +272,10 @@ function accommodationSpan(stay, idx) {
   if (lo === void 0 || hi === void 0) return null;
   return { lo: Math.min(lo, hi), hi: Math.max(lo, hi) };
 }
+function stayNightSpan(stay, idx) {
+  const span = accommodationSpan(stay, idx);
+  return span && { lo: span.lo, hi: Math.max(span.lo, span.hi - 1) };
+}
 function usableBookings(reservations) {
   return reservations.filter((r) => !isStayPartnerBooking(r));
 }
@@ -286,7 +290,7 @@ function countsForSegment(view, days, reservations, accommodations, idx) {
     return span !== null && spanTouches(span.lo, span.hi, view);
   }).length;
   const stays = dedupeAccommodations(accommodations).filter((a) => {
-    const span = accommodationSpan(a, idx);
+    const span = stayNightSpan(a, idx);
     return span !== null && spanTouches(span.lo, span.hi, view);
   }).length;
   return { places, bookings, stays };
@@ -539,7 +543,8 @@ async function buildDetail(ctx, tripId, segmentId) {
   const stays = [];
   for (const stay of dedupeAccommodations(accommodations)) {
     const span = accommodationSpan(stay, idx);
-    if (!span || !spanTouches(span.lo, span.hi, segment)) continue;
+    const nights = stayNightSpan(stay, idx);
+    if (!span || !nights || !spanTouches(nights.lo, nights.hi, segment)) continue;
     stays.push({
       id: stay.id,
       placeName: stay.place_name ?? null,
@@ -1076,11 +1081,10 @@ function allocateBudget(counts, total, perFeature) {
 
 // src/server/hooks/map-layer.ts
 function buildNightStops(accommodations, idx) {
-  const stays = dedupeAccommodations(accommodations).map((stay) => ({ stay, span: accommodationSpan(stay, idx) })).filter((s) => s.span !== null && isFiniteLatLng(s.stay.place_lat, s.stay.place_lng)).sort((a, b) => a.span.lo - b.span.lo || a.stay.id - b.stay.id);
+  const stays = dedupeAccommodations(accommodations).map((stay) => ({ stay, span: stayNightSpan(stay, idx) })).filter((s) => s.span !== null && isFiniteLatLng(s.stay.place_lat, s.stay.place_lng)).sort((a, b) => a.span.lo - b.span.lo || a.stay.id - b.stay.id);
   const nights = /* @__PURE__ */ new Map();
   for (const { stay, span } of stays) {
-    const lastNight = Math.max(span.lo, span.hi - 1);
-    for (let pos = span.lo; pos <= lastNight; pos++) {
+    for (let pos = span.lo; pos <= span.hi; pos++) {
       if (!nights.has(pos)) nights.set(pos, [stay.place_lat, stay.place_lng]);
     }
   }
