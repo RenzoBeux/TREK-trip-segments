@@ -40,18 +40,39 @@ export function rangesOverlap(aLo: number, aHi: number, bLo: number, bHi: number
 }
 
 /**
+ * Do two overlapping legs only share a travel day: the last day of one and the
+ * first of the other (#10)? The half day spent leaving one place and arriving in
+ * the next then belongs to both legs. Two one-day legs on the same day share it
+ * too, but neither comes first, so that is not a travel day.
+ */
+export function sharesTravelDay(aLo: number, aHi: number, bLo: number, bHi: number): boolean {
+  return (aHi === bLo && aLo < bHi) || (bHi === aLo && bLo < aHi);
+}
+
+/** A travel day belongs to the leg being left and the leg being reached, never a third. */
+export const MAX_LEGS_PER_DAY = 2;
+
+/**
  * The first stored segment this range collides with, ignoring the row being
- * edited. Adjacency (`a.end + 1 === b.start`) is deliberately allowed — legs
- * usually butt up against each other.
+ * edited. Adjacency (`a.end + 1 === b.start`) is allowed, and so is sharing one
+ * travel day with a neighbour, as long as no day ends up in a third leg.
+ *
+ * SQL_INSERT_IF_FREE and SQL_UPDATE_IF_FREE restate this rule; keep them in step.
  */
 export function findOverlap(
   input: Pick<SegmentInput, 'start_day' | 'end_day'>,
   existing: readonly SegmentRow[],
   editingId?: number,
 ): SegmentRow | null {
-  for (const row of existing) {
-    if (editingId !== undefined && row.id === editingId) continue;
-    if (rangesOverlap(input.start_day, input.end_day, row.start_day, row.end_day)) return row;
+  const others = editingId === undefined ? existing : existing.filter((row) => row.id !== editingId);
+  for (const row of others) {
+    if (!rangesOverlap(input.start_day, input.end_day, row.start_day, row.end_day)) continue;
+    if (!sharesTravelDay(input.start_day, input.end_day, row.start_day, row.end_day)) return row;
+
+    // Sharing exactly one day, so the later start is that day.
+    const day = Math.max(input.start_day, row.start_day);
+    const holders = others.filter((r) => r.start_day <= day && r.end_day >= day).length;
+    if (holders >= MAX_LEGS_PER_DAY) return row;
   }
   return null;
 }

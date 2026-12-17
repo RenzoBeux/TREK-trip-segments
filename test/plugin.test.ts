@@ -506,6 +506,46 @@ describe('segment detail', () => {
     const overview = JSON.parse(String((await driver.route(ROUTE('/overview'), { query: { tripId: '1' } })).body));
     expect(overview.segments.map((s: { counts: { stays: number } }) => s.counts.stays)).toEqual([1, 1]);
   });
+  // #10: Tokyo 1–5 and Kyoto 5–12 share day 5. The day shows in both legs, its
+  // night (the ryokan) only in Kyoto.
+  it('shows a travel day in both legs, and its night only in the leg reached', async () => {
+    const rows = [
+      { id: 1, trip_id: 1, name: 'Tokyo', tone: 'default', start_day: 1, end_day: 5, created_at: 'x', updated_at: 'x' },
+      { id: 2, trip_id: 1, name: 'Kyoto', tone: 'warn', start_day: 5, end_day: 12, created_at: 'x', updated_at: 'x' },
+    ];
+    const driver = createMockHost({
+      actingUserId: 1,
+      grants: manifest.permissions,
+      trips: {
+        1: {
+          members: [1],
+          data: { id: 1, title: 'Japan', start_date: '2026-04-10', end_date: '2026-04-21' },
+          days: makeDays(12, { startDate: '2026-04-10' }),
+          reservations: [],
+          accommodations: [
+            { id: 1, trip_id: 1, start_day_id: 101, end_day_id: 105, place_name: 'Tokyo hotel' },
+            { id: 2, trip_id: 1, start_day_id: 105, end_day_id: 112, place_name: 'Kyoto ryokan' },
+          ],
+        },
+      },
+      queryResults: { [SQL_LIST]: rows },
+    }).run(asSdkPlugin(plugin));
+
+    const detail = async (id: number) =>
+      JSON.parse(String((await driver.route(ROUTE('/segment-detail'), { query: { tripId: '1', id: String(id) } })).body));
+    const tokyo = await detail(1);
+    const kyoto = await detail(2);
+
+    expect(tokyo.days.at(-1)).toMatchObject({ pos: 5, travel: { from: 'Tokyo', to: 'Kyoto' } });
+    expect(kyoto.days[0]).toMatchObject({ pos: 5, travel: { from: 'Tokyo', to: 'Kyoto' } });
+    expect(kyoto.days[1].travel).toBeNull();
+    expect(tokyo.stays.map((s: { placeName: string }) => s.placeName)).toEqual(['Tokyo hotel']);
+    expect(kyoto.stays.map((s: { placeName: string }) => s.placeName)).toEqual(['Kyoto ryokan']);
+
+    const overview = JSON.parse(String((await driver.route(ROUTE('/overview'), { query: { tripId: '1' } })).body));
+    expect(overview.segments.map((s: { effLength: number }) => s.effLength)).toEqual([5, 8]);
+    expect(overview.uncovered).toEqual([]);
+  });
 });
 
 describe('writes', () => {

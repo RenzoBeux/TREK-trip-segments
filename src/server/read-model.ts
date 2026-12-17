@@ -1,14 +1,15 @@
-import { buildDayIndex, resolveAll, spanTouches, uncoveredRanges } from '../shared/drift';
+import { buildDayIndex, handovers, legNights, resolveAll, spanTouches, uncoveredRanges } from '../shared/drift';
 import {
   accommodationSpan,
   countsForSegment,
   dedupeAccommodations,
   reservationSpan,
-  stayNightSpan,
+  stayInNights,
   usableBookings,
 } from '../shared/filter';
 import { nightsBetween } from '../shared/format';
 import { listSegments } from './repo';
+import type { Handover } from '../shared/drift';
 import type { HostTrip, PluginContext } from '../shared/host-types';
 import type {
   DetailBooking,
@@ -17,6 +18,7 @@ import type {
   DetailStay,
   OverviewDay,
   OverviewPayload,
+  SegmentView,
 } from '../shared/types';
 
 /**
@@ -59,9 +61,11 @@ export async function buildOverview(ctx: PluginContext, tripId: number, trip: Ho
   const idx = buildDayIndex(days);
   // Counts ride along on each leg so the cards can say what is inside them
   // without a second request per leg.
-  const segments = resolveAll(segmentRows, idx).map((view) => ({
+  const views = resolveAll(segmentRows, idx);
+  const handover = handovers(views);
+  const segments = views.map((view) => ({
     ...view,
-    counts: countsForSegment(view, days, reservations, accommodations, idx),
+    counts: countsForSegment(view, days, reservations, accommodations, idx, handover.get(view.id)),
   }));
 
   const overviewDays: OverviewDay[] = days.map((day, i) => ({
@@ -93,6 +97,13 @@ export async function buildOverview(ctx: PluginContext, tripId: number, trip: Ho
   };
 }
 
+/** The travel day a detail day is, if it is shared with a neighbouring leg (#10). */
+function travelDay(segment: SegmentView, pos: number, handover: Handover | undefined): DetailDay['travel'] {
+  if (handover?.from && pos === segment.effStart) return { from: handover.from.name, to: segment.name };
+  if (handover?.to && pos === segment.effEnd) return { from: segment.name, to: handover.to.name };
+  return null;
+}
+
 /**
  * One leg's slice of the trip: its days, the bookings that fall inside it, and
  * the stays with a night inside it. Returns null when the segment is not on this trip.
@@ -115,6 +126,7 @@ export async function buildDetail(
   const views = resolveAll(segmentRows, idx);
   const segment = views.find((v) => v.id === segmentId);
   if (!segment) return null;
+  const handover = handovers(views).get(segment.id);
 
   const detailDays: DetailDay[] =
     segment.effStart === null || segment.effEnd === null
@@ -131,6 +143,7 @@ export async function buildDetail(
             categoryColor: a.place?.category?.color ?? null,
           })),
           notes: (day.notes_items ?? []).map((n) => ({ text: n.text, time: n.time ?? null })),
+          travel: travelDay(segment, segment.effStart! + offset, handover),
         }));
 
   const bookings: DetailBooking[] = [];
@@ -156,8 +169,7 @@ export async function buildDetail(
   const stays: DetailStay[] = [];
   for (const stay of dedupeAccommodations(accommodations)) {
     const span = accommodationSpan(stay, idx);
-    const nights = stayNightSpan(stay, idx);
-    if (!span || !nights || !spanTouches(nights.lo, nights.hi, segment)) continue;
+    if (!span || !stayInNights(stay, idx, legNights(segment, handover))) continue;
 
     stays.push({
       id: stay.id,

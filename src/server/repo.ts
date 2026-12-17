@@ -1,5 +1,6 @@
 import { hexForTone, isTone, normalizeHexColor, toneForColor } from '../shared/palette';
 import { MAX_SEGMENTS_PER_TRIP } from '../shared/limits';
+import { MAX_LEGS_PER_DAY } from '../shared/validate';
 import type { PluginContext } from '../shared/host-types';
 import type { SegmentInput, SegmentRow } from '../shared/types';
 
@@ -18,7 +19,7 @@ import type { SegmentInput, SegmentRow } from '../shared/types';
  */
 const COLUMNS = 'id, trip_id, name, color, tone, start_day, end_day, created_at, updated_at';
 
-export const SQL_LIST = `SELECT ${COLUMNS} FROM segments WHERE trip_id = ? ORDER BY start_day ASC, id ASC`;
+export const SQL_LIST = `SELECT ${COLUMNS} FROM segments WHERE trip_id = ? ORDER BY start_day ASC, end_day ASC, id ASC`;
 
 export const SQL_GET = `SELECT ${COLUMNS} FROM segments WHERE trip_id = ? AND id = ?`;
 
@@ -27,24 +28,52 @@ export const SQL_COUNT = 'SELECT COUNT(*) AS n FROM segments WHERE trip_id = ?';
 export const SQL_DELETE = 'DELETE FROM segments WHERE trip_id = ? AND id = ?';
 
 /**
- * Insert only if the trip is under its segment limit AND nothing overlaps.
+ * validate.ts's findOverlap, restated in SQL: no other leg may overlap the new
+ * range except by sharing a travel day with it (its last day is our first, or its
+ * first day is our last), and neither end day may already hold two legs. Only the
+ * two end days can be shared, so checking those two is enough.
+ *
+ * `self` adds `id <> ?` to every subquery, so an edited row never collides with
+ * itself. Bind with guardParams, in this order.
+ */
+function freeGuard(self: boolean): string {
+  const scope = self ? 'trip_id = ? AND id <> ?' : 'trip_id = ?';
+  return `NOT EXISTS (SELECT 1 FROM segments WHERE ${scope} AND start_day <= ? AND end_day >= ?
+      AND NOT ((end_day = ? AND start_day < ?) OR (start_day = ? AND ? < end_day)))
+  AND (SELECT COUNT(*) FROM segments WHERE ${scope} AND start_day <= ? AND end_day >= ?) < ?
+  AND (SELECT COUNT(*) FROM segments WHERE ${scope} AND start_day <= ? AND end_day >= ?) < ?`;
+}
+
+function guardParams(tripId: number, input: SegmentInput, selfId?: number): unknown[] {
+  const scope = selfId === undefined ? [tripId] : [tripId, selfId];
+  const s = input.start_day;
+  const e = input.end_day;
+  return [
+    ...scope, e, s, s, e, e, s,
+    ...scope, s, s, MAX_LEGS_PER_DAY,
+    ...scope, e, e, MAX_LEGS_PER_DAY,
+  ];
+}
+
+/**
+ * Insert only if the trip is under its segment limit AND the range is free.
  *
  * Doing both checks inside the statement makes the write atomic — a read-then-
  * write would let two tabs both pass validation and then both insert. Zero rows
- * returned means one of the two guards refused, which the caller turns into a
+ * returned means one of the guards refused, which the caller turns into a
  * 409 (disambiguating with SQL_COUNT only to log the reason).
  */
 export const SQL_INSERT_IF_FREE = `INSERT INTO segments (trip_id, name, color, tone, start_day, end_day)
 SELECT ?, ?, ?, ?, ?, ?
 WHERE (SELECT COUNT(*) FROM segments WHERE trip_id = ?) < ?
-  AND NOT EXISTS (SELECT 1 FROM segments WHERE trip_id = ? AND start_day <= ? AND end_day >= ?)
+  AND ${freeGuard(false)}
 RETURNING ${COLUMNS}`;
 
-/** Same guard, minus the count, and excluding the row being edited from the overlap test. */
+/** Same guard, minus the count, and excluding the row being edited. */
 export const SQL_UPDATE_IF_FREE = `UPDATE segments
 SET name = ?, color = ?, tone = ?, start_day = ?, end_day = ?, updated_at = datetime('now')
 WHERE id = ? AND trip_id = ?
-  AND NOT EXISTS (SELECT 1 FROM segments WHERE trip_id = ? AND id <> ? AND start_day <= ? AND end_day >= ?)
+  AND ${freeGuard(true)}
 RETURNING ${COLUMNS}`;
 
 /**
@@ -122,9 +151,7 @@ export async function insertSegmentIfFree(
     input.end_day,
     tripId,
     MAX_SEGMENTS_PER_TRIP,
-    tripId,
-    input.end_day,
-    input.start_day,
+    ...guardParams(tripId, input),
   );
   return rows(created)[0] ?? null;
 }
@@ -145,10 +172,7 @@ export async function updateSegmentIfFree(
     input.end_day,
     id,
     tripId,
-    tripId,
-    id,
-    input.end_day,
-    input.start_day,
+    ...guardParams(tripId, input, id),
   );
   return rows(updated)[0] ?? null;
 }

@@ -1,6 +1,7 @@
-import { spanTouches } from './drift';
+import { legNights, spanTouches } from './drift';
+import type { Handover } from './drift';
 import type { HostAccommodation, HostDay, HostReservation } from './host-types';
-import type { DayIndex, SegmentCounts, SegmentView } from './types';
+import type { DayIndex, DayRange, SegmentCounts, SegmentView } from './types';
 
 /** An inclusive span of 1-based day positions. */
 export interface Span {
@@ -103,6 +104,16 @@ export function stayNightSpan(stay: HostAccommodation, idx: DayIndex): Span | nu
   return span && { lo: span.lo, hi: Math.max(span.lo, span.hi - 1) };
 }
 
+/**
+ * Does a stay cover at least one night the leg owns? `nights` is legNights: a
+ * travel day's night belongs to the leg being reached, so the hotel booked there
+ * is not also listed under the leg being left.
+ */
+export function stayInNights(stay: HostAccommodation, idx: DayIndex, nights: DayRange | null): boolean {
+  const span = stayNightSpan(stay, idx);
+  return span !== null && nights !== null && span.lo <= nights[1] && span.hi >= nights[0];
+}
+
 /** Bookings a user should see, in a stable order, with the stay partners removed. */
 export function usableBookings(reservations: readonly HostReservation[]): HostReservation[] {
   return reservations.filter((r) => !isStayPartnerBooking(r));
@@ -113,7 +124,8 @@ export function usableBookings(reservations: readonly HostReservation[]): HostRe
  * subtitles) and the PDF section, so the two can never disagree.
  *
  * Callers already hold the days/reservations/accommodations, so this adds no
- * round trips.
+ * round trips. `handover` is the leg's entry from handovers(): a travel day it
+ * shares counts its places and bookings in both legs, its night only in the next.
  */
 export function countsForSegment(
   view: SegmentView,
@@ -121,6 +133,7 @@ export function countsForSegment(
   reservations: readonly HostReservation[],
   accommodations: readonly HostAccommodation[],
   idx: DayIndex,
+  handover: Handover | undefined,
 ): SegmentCounts {
   if (view.effStart === null || view.effEnd === null) return { places: 0, bookings: 0, stays: 0 };
 
@@ -134,10 +147,8 @@ export function countsForSegment(
     return span !== null && spanTouches(span.lo, span.hi, view);
   }).length;
 
-  const stays = dedupeAccommodations(accommodations).filter((a) => {
-    const span = stayNightSpan(a, idx);
-    return span !== null && spanTouches(span.lo, span.hi, view);
-  }).length;
+  const nights = legNights(view, handover);
+  const stays = dedupeAccommodations(accommodations).filter((a) => stayInNights(a, idx, nights)).length;
 
   return { places, bookings, stays };
 }

@@ -58,15 +58,60 @@ export function resolveSegment(row: SegmentRow, dayCount: number, index: number,
 }
 
 /**
- * Sort by start day (id as a stable tiebreak) and resolve each row. Sorting here
- * rather than relying on SQL keeps the "leg N of M" numbering consistent for
- * every caller, including the hooks that must emit their most important entries
- * first because the host's caps truncate in array order.
+ * Sort by start day and resolve each row. Sorting here rather than relying on SQL
+ * keeps the "leg N of M" numbering consistent for every caller, including the
+ * hooks that must emit their most important entries first because the host's caps
+ * truncate in array order.
+ *
+ * The end day breaks a tie because legs can now share a travel day: a one-day leg
+ * on day 5 that hands over to a leg starting on day 5 comes first. Id last, as a
+ * stable tiebreak.
  */
 export function resolveAll(rows: SegmentRow[], idx: DayIndex): SegmentView[] {
   return [...rows]
-    .sort((a, b) => a.start_day - b.start_day || a.id - b.id)
+    .sort((a, b) => a.start_day - b.start_day || a.end_day - b.end_day || a.id - b.id)
     .map((row, i) => resolveSegment(row, idx.count, i, idx.dateByPos));
+}
+
+/** Where a leg meets its neighbours on a shared travel day (#10). */
+export interface Handover {
+  /** The leg left on this leg's first day, which is that leg's last. */
+  from: SegmentView | null;
+  /** The leg reached on this leg's last day, which is that leg's first. */
+  to: SegmentView | null;
+}
+
+/**
+ * The travel days of every leg, keyed by segment id. Takes resolveAll's order: a
+ * pair sharing a travel day is always adjacent in it, since any leg sorted between
+ * them would put a third leg on that day. Effective ranges, so a clipped leg hands
+ * over only where its days still exist.
+ */
+export function handovers(views: readonly SegmentView[]): Map<number, Handover> {
+  const out = new Map<number, Handover>();
+  for (const view of views) out.set(view.id, { from: null, to: null });
+
+  for (let i = 0; i + 1 < views.length; i++) {
+    const a = views[i]!;
+    const b = views[i + 1]!;
+    if (a.effStart === null || a.effEnd === null || b.effStart === null || b.effEnd === null) continue;
+    if (a.effEnd === b.effStart && a.effStart < b.effEnd) {
+      out.get(a.id)!.to = b;
+      out.get(b.id)!.from = a;
+    }
+  }
+  return out;
+}
+
+/**
+ * The days whose NIGHT a leg owns: all of them, except a last day it hands over
+ * on, whose night is spent in the next leg. A one-day leg that hands over owns no
+ * night at all. Decides which leg lists a stay and where a map line goes to sleep.
+ */
+export function legNights(view: SegmentView, handover: Handover | undefined): DayRange | null {
+  if (view.effStart === null || view.effEnd === null) return null;
+  const last = handover?.to ? view.effEnd - 1 : view.effEnd;
+  return last >= view.effStart ? [view.effStart, last] : null;
 }
 
 /** Does an inclusive `[lo, hi]` day-position span touch this segment? */

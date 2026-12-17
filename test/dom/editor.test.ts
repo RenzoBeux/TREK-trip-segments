@@ -81,7 +81,8 @@ describe('editor', () => {
   /** The reason the shared validator exists: no round trip, so no lost keystroke. */
   it('blocks saving an overlapping range with a message, before any request', () => {
     const onSave = vi.fn();
-    renderEditor(node, editorState(), overview([view(1, 1, 5)]), { onSave, onCancel: vi.fn() });
+    const draft = { name: '', color: '#4F46E5', start_day: 2, end_day: 3 };
+    renderEditor(node, editorState({ draft }), overview([view(1, 1, 5)]), { onSave, onCancel: vi.fn() });
 
     const save = [...node.querySelectorAll('button')].find((b) => b.textContent === 'Add leg')!;
     expect(save.disabled).toBe(true);
@@ -218,6 +219,23 @@ describe('overview view', () => {
   });
 });
 
+describe('travel days in the editor (#10)', () => {
+  it('accepts a leg that starts on the last day of the one before it', () => {
+    const draft = { name: 'Kyoto', color: '#4F46E5', start_day: 5, end_day: 9 };
+    renderEditor(node, editorState({ draft }), overview([view(1, 1, 5)]), { onSave: vi.fn(), onCancel: vi.fn() });
+
+    const save = [...node.querySelectorAll('button')].find((b) => b.textContent === 'Add leg')!;
+    expect(save.disabled).toBe(false);
+    expect(node.querySelector('.seg-issues')?.textContent).toBe('');
+  });
+
+  it('explains the travel-day rule when the overlap is too large', () => {
+    const draft = { name: 'Kyoto', color: '#4F46E5', start_day: 4, end_day: 9 };
+    renderEditor(node, editorState({ draft }), overview([view(1, 1, 5)]), { onSave: vi.fn(), onCancel: vi.fn() });
+    expect(node.querySelector('.seg-issues')?.textContent).toContain('share only a travel day');
+  });
+});
+
 describe('day strip', () => {
   it('places bars by percentage of the trip', () => {
     const bars = stripGeometry([view(1, 1, 5), view(2, 7, 12)], 12);
@@ -225,6 +243,15 @@ describe('day strip', () => {
     expect(bars).toHaveLength(2);
     expect(bars[0]).toMatchObject({ leftPct: 0, widthPct: (5 / 12) * 100 });
     expect(bars[1]?.leftPct).toBeCloseTo((6 / 12) * 100);
+  });
+
+  it('splits a travel day between the two bars that share it (#10)', () => {
+    const [tokyo, kyoto] = stripGeometry([view(1, 1, 5), view(2, 5, 12)], 12);
+
+    expect(tokyo).toMatchObject({ leftPct: 0 });
+    expect(tokyo!.widthPct).toBeCloseTo((4.5 / 12) * 100);
+    expect(kyoto!.leftPct).toBeCloseTo((4.5 / 12) * 100);
+    expect(kyoto!.leftPct + kyoto!.widthPct).toBeCloseTo(100);
   });
 
   it('skips legs that fall outside the trip', () => {

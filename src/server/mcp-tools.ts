@@ -129,7 +129,7 @@ export const mcpTools: McpTool[] = [
   {
     name: 'list_trip_segments',
     description:
-      'List a trip’s segments and its ordered days. Use before creating or changing a segment to choose valid, non-overlapping day positions.',
+      'List a trip’s segments and its ordered days. Use before creating or changing a segment to choose valid day positions: segments may not overlap, except that a segment may start on the last day of the one before it, sharing that travel day.',
     inputSchema: {
       type: 'object',
       properties: { tripId: TRIP_ID },
@@ -155,7 +155,7 @@ export const mcpTools: McpTool[] = [
   {
     name: 'create_trip_segment',
     description:
-      'Create a non-overlapping segment over an inclusive range of trip-day positions. Call list_trip_segments first.',
+      'Create a segment over an inclusive range of trip-day positions. It may share its first or last day with a neighbouring segment as a travel day, but may not otherwise overlap one. Call list_trip_segments first.',
     inputSchema: {
       type: 'object',
       properties: { tripId: TRIP_ID, ...SEGMENT_PROPERTIES },

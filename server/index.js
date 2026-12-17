@@ -113,7 +113,26 @@ function resolveSegment(row, dayCount, index, dateByPos) {
   };
 }
 function resolveAll(rows2, idx) {
-  return [...rows2].sort((a, b) => a.start_day - b.start_day || a.id - b.id).map((row, i) => resolveSegment(row, idx.count, i, idx.dateByPos));
+  return [...rows2].sort((a, b) => a.start_day - b.start_day || a.end_day - b.end_day || a.id - b.id).map((row, i) => resolveSegment(row, idx.count, i, idx.dateByPos));
+}
+function handovers(views) {
+  const out = /* @__PURE__ */ new Map();
+  for (const view of views) out.set(view.id, { from: null, to: null });
+  for (let i = 0; i + 1 < views.length; i++) {
+    const a = views[i];
+    const b = views[i + 1];
+    if (a.effStart === null || a.effEnd === null || b.effStart === null || b.effEnd === null) continue;
+    if (a.effEnd === b.effStart && a.effStart < b.effEnd) {
+      out.get(a.id).to = b;
+      out.get(b.id).from = a;
+    }
+  }
+  return out;
+}
+function legNights(view, handover) {
+  if (view.effStart === null || view.effEnd === null) return null;
+  const last = handover?.to ? view.effEnd - 1 : view.effEnd;
+  return last >= view.effStart ? [view.effStart, last] : null;
 }
 function spanTouches(lo, hi, view) {
   return view.effStart !== null && view.effEnd !== null && lo <= view.effEnd && hi >= view.effStart;
@@ -206,10 +225,18 @@ function normalizeName(raw) {
 function rangesOverlap(aLo, aHi, bLo, bHi) {
   return aLo <= bHi && aHi >= bLo;
 }
+function sharesTravelDay(aLo, aHi, bLo, bHi) {
+  return aHi === bLo && aLo < bHi || bHi === aLo && bLo < aHi;
+}
+var MAX_LEGS_PER_DAY = 2;
 function findOverlap(input, existing, editingId) {
-  for (const row of existing) {
-    if (editingId !== void 0 && row.id === editingId) continue;
-    if (rangesOverlap(input.start_day, input.end_day, row.start_day, row.end_day)) return row;
+  const others = editingId === void 0 ? existing : existing.filter((row) => row.id !== editingId);
+  for (const row of others) {
+    if (!rangesOverlap(input.start_day, input.end_day, row.start_day, row.end_day)) continue;
+    if (!sharesTravelDay(input.start_day, input.end_day, row.start_day, row.end_day)) return row;
+    const day = Math.max(input.start_day, row.start_day);
+    const holders = others.filter((r) => r.start_day <= day && r.end_day >= day).length;
+    if (holders >= MAX_LEGS_PER_DAY) return row;
   }
   return null;
 }
@@ -276,10 +303,14 @@ function stayNightSpan(stay, idx) {
   const span = accommodationSpan(stay, idx);
   return span && { lo: span.lo, hi: Math.max(span.lo, span.hi - 1) };
 }
+function stayInNights(stay, idx, nights) {
+  const span = stayNightSpan(stay, idx);
+  return span !== null && nights !== null && span.lo <= nights[1] && span.hi >= nights[0];
+}
 function usableBookings(reservations) {
   return reservations.filter((r) => !isStayPartnerBooking(r));
 }
-function countsForSegment(view, days, reservations, accommodations, idx) {
+function countsForSegment(view, days, reservations, accommodations, idx, handover) {
   if (view.effStart === null || view.effEnd === null) return { places: 0, bookings: 0, stays: 0 };
   let places = 0;
   for (let pos = view.effStart; pos <= view.effEnd; pos++) {
@@ -289,10 +320,8 @@ function countsForSegment(view, days, reservations, accommodations, idx) {
     const span = reservationSpan(r, idx);
     return span !== null && spanTouches(span.lo, span.hi, view);
   }).length;
-  const stays = dedupeAccommodations(accommodations).filter((a) => {
-    const span = stayNightSpan(a, idx);
-    return span !== null && spanTouches(span.lo, span.hi, view);
-  }).length;
+  const nights = legNights(view, handover);
+  const stays = dedupeAccommodations(accommodations).filter((a) => stayInNights(a, idx, nights)).length;
   return { places, bookings, stays };
 }
 
@@ -330,6 +359,15 @@ function safeLabel(name, index) {
   const stripped = stripEmojiLike(name).trim().slice(0, 60);
   return stripped.length > 0 ? stripped : `Leg ${index + 1}`;
 }
+function clip(text, max) {
+  if (text.length <= max) return text;
+  let out = "";
+  for (const ch of text) {
+    if (out.length + ch.length > max - 1) break;
+    out += ch;
+  }
+  return `${out.trimEnd()}\u2026`;
+}
 var INVISIBLE_CODE_POINTS = /* @__PURE__ */ new Set([65038, 65039, 8205, 8419, 8203]);
 function stripEmojiLike(text) {
   let out = "";
@@ -341,19 +379,48 @@ function stripEmojiLike(text) {
 
 // src/server/repo.ts
 var COLUMNS = "id, trip_id, name, color, tone, start_day, end_day, created_at, updated_at";
-var SQL_LIST = `SELECT ${COLUMNS} FROM segments WHERE trip_id = ? ORDER BY start_day ASC, id ASC`;
+var SQL_LIST = `SELECT ${COLUMNS} FROM segments WHERE trip_id = ? ORDER BY start_day ASC, end_day ASC, id ASC`;
 var SQL_GET = `SELECT ${COLUMNS} FROM segments WHERE trip_id = ? AND id = ?`;
 var SQL_COUNT = "SELECT COUNT(*) AS n FROM segments WHERE trip_id = ?";
 var SQL_DELETE = "DELETE FROM segments WHERE trip_id = ? AND id = ?";
+function freeGuard(self) {
+  const scope = self ? "trip_id = ? AND id <> ?" : "trip_id = ?";
+  return `NOT EXISTS (SELECT 1 FROM segments WHERE ${scope} AND start_day <= ? AND end_day >= ?
+      AND NOT ((end_day = ? AND start_day < ?) OR (start_day = ? AND ? < end_day)))
+  AND (SELECT COUNT(*) FROM segments WHERE ${scope} AND start_day <= ? AND end_day >= ?) < ?
+  AND (SELECT COUNT(*) FROM segments WHERE ${scope} AND start_day <= ? AND end_day >= ?) < ?`;
+}
+function guardParams(tripId, input, selfId) {
+  const scope = selfId === void 0 ? [tripId] : [tripId, selfId];
+  const s = input.start_day;
+  const e = input.end_day;
+  return [
+    ...scope,
+    e,
+    s,
+    s,
+    e,
+    e,
+    s,
+    ...scope,
+    s,
+    s,
+    MAX_LEGS_PER_DAY,
+    ...scope,
+    e,
+    e,
+    MAX_LEGS_PER_DAY
+  ];
+}
 var SQL_INSERT_IF_FREE = `INSERT INTO segments (trip_id, name, color, tone, start_day, end_day)
 SELECT ?, ?, ?, ?, ?, ?
 WHERE (SELECT COUNT(*) FROM segments WHERE trip_id = ?) < ?
-  AND NOT EXISTS (SELECT 1 FROM segments WHERE trip_id = ? AND start_day <= ? AND end_day >= ?)
+  AND ${freeGuard(false)}
 RETURNING ${COLUMNS}`;
 var SQL_UPDATE_IF_FREE = `UPDATE segments
 SET name = ?, color = ?, tone = ?, start_day = ?, end_day = ?, updated_at = datetime('now')
 WHERE id = ? AND trip_id = ?
-  AND NOT EXISTS (SELECT 1 FROM segments WHERE trip_id = ? AND id <> ? AND start_day <= ? AND end_day >= ?)
+  AND ${freeGuard(true)}
 RETURNING ${COLUMNS}`;
 function sqlListForTrips(count) {
   const placeholders = new Array(count).fill("?").join(", ");
@@ -411,9 +478,7 @@ async function insertSegmentIfFree(ctx, tripId, input) {
     input.end_day,
     tripId,
     MAX_SEGMENTS_PER_TRIP,
-    tripId,
-    input.end_day,
-    input.start_day
+    ...guardParams(tripId, input)
   );
   return rows(created)[0] ?? null;
 }
@@ -427,10 +492,7 @@ async function updateSegmentIfFree(ctx, tripId, id, input) {
     input.end_day,
     id,
     tripId,
-    tripId,
-    id,
-    input.end_day,
-    input.start_day
+    ...guardParams(tripId, input, id)
   );
   return rows(updated)[0] ?? null;
 }
@@ -471,9 +533,11 @@ async function buildOverview(ctx, tripId, trip) {
     listSegments(ctx, tripId)
   ]);
   const idx = buildDayIndex(days);
-  const segments = resolveAll(segmentRows, idx).map((view) => ({
+  const views = resolveAll(segmentRows, idx);
+  const handover = handovers(views);
+  const segments = views.map((view) => ({
     ...view,
-    counts: countsForSegment(view, days, reservations, accommodations, idx)
+    counts: countsForSegment(view, days, reservations, accommodations, idx, handover.get(view.id))
   }));
   const overviewDays = days.map((day, i) => ({
     id: day.id,
@@ -498,6 +562,11 @@ async function buildOverview(ctx, tripId, trip) {
     unassigned: { bookings: orphanBookings, stays: orphanStays }
   };
 }
+function travelDay(segment, pos, handover) {
+  if (handover?.from && pos === segment.effStart) return { from: handover.from.name, to: segment.name };
+  if (handover?.to && pos === segment.effEnd) return { from: segment.name, to: handover.to.name };
+  return null;
+}
 async function buildDetail(ctx, tripId, segmentId) {
   const [days, reservations, accommodations, segmentRows] = await Promise.all([
     ctx.trips.getDays(tripId),
@@ -509,6 +578,7 @@ async function buildDetail(ctx, tripId, segmentId) {
   const views = resolveAll(segmentRows, idx);
   const segment = views.find((v) => v.id === segmentId);
   if (!segment) return null;
+  const handover = handovers(views).get(segment.id);
   const detailDays = segment.effStart === null || segment.effEnd === null ? [] : days.slice(segment.effStart - 1, segment.effEnd).map((day, offset) => ({
     id: day.id,
     pos: segment.effStart + offset,
@@ -520,7 +590,8 @@ async function buildDetail(ctx, tripId, segmentId) {
       categoryName: a.place?.category?.name ?? null,
       categoryColor: a.place?.category?.color ?? null
     })),
-    notes: (day.notes_items ?? []).map((n) => ({ text: n.text, time: n.time ?? null }))
+    notes: (day.notes_items ?? []).map((n) => ({ text: n.text, time: n.time ?? null })),
+    travel: travelDay(segment, segment.effStart + offset, handover)
   }));
   const bookings = [];
   for (const reservation of usableBookings(reservations)) {
@@ -543,8 +614,7 @@ async function buildDetail(ctx, tripId, segmentId) {
   const stays = [];
   for (const stay of dedupeAccommodations(accommodations)) {
     const span = accommodationSpan(stay, idx);
-    const nights = stayNightSpan(stay, idx);
-    if (!span || !nights || !spanTouches(nights.lo, nights.hi, segment)) continue;
+    if (!span || !stayInNights(stay, idx, legNights(segment, handover))) continue;
     stays.push({
       id: stay.id,
       placeName: stay.place_name ?? null,
@@ -842,7 +912,7 @@ async function invoke(method, path, input, ctx) {
 var mcpTools = [
   {
     name: "list_trip_segments",
-    description: "List a trip\u2019s segments and its ordered days. Use before creating or changing a segment to choose valid, non-overlapping day positions.",
+    description: "List a trip\u2019s segments and its ordered days. Use before creating or changing a segment to choose valid day positions: segments may not overlap, except that a segment may start on the last day of the one before it, sharing that travel day.",
     inputSchema: {
       type: "object",
       properties: { tripId: TRIP_ID },
@@ -866,7 +936,7 @@ var mcpTools = [
   },
   {
     name: "create_trip_segment",
-    description: "Create a non-overlapping segment over an inclusive range of trip-day positions. Call list_trip_segments first.",
+    description: "Create a segment over an inclusive range of trip-day positions. It may share its first or last day with a neighbouring segment as a travel day, but may not otherwise overlap one. Call list_trip_segments first.",
     inputSchema: {
       type: "object",
       properties: { tripId: TRIP_ID, ...SEGMENT_PROPERTIES },
@@ -937,21 +1007,24 @@ function buildItems(views, idx) {
   const live = liveSegments(views);
   const total = live.length;
   const items = [];
+  const handover = handovers(views);
   live.forEach(({ view, start }, i) => {
     if (items.length >= DAY_SCHEDULE_MAX_ITEMS) return;
     const dayId = idx.dayIdByPos[start - 1];
     if (dayId === void 0) return;
+    const from = handover.get(view.id)?.from;
+    const label = `${safeLabel(view.name, view.index)} begins - leg ${i + 1} of ${total}, ${plural(view.effLength, "day", "days")}`;
     items.push({
       id: `seg-${view.id}-start`,
       dayId,
       position: "start",
       tone: view.tone,
-      label: `${safeLabel(view.name, view.index)} begins - leg ${i + 1} of ${total}, ${plural(view.effLength, "day", "days")}`
+      label: from ? clip(`${label}, travel day from ${safeLabel(from.name, from.index)}`, 120) : label
     });
   });
   live.forEach(({ view, start, end }) => {
     if (items.length >= DAY_SCHEDULE_MAX_ITEMS) return;
-    if (end === start) return;
+    if (end === start || handover.get(view.id)?.to) return;
     const dayId = idx.dayIdByPos[end - 1];
     if (dayId === void 0) return;
     items.push({
@@ -994,19 +1067,33 @@ function coerceMapLineMode(value) {
 function buildTints(views, idx, mode = DEFAULT_TINT_MODE) {
   if (mode === "off") return [];
   const out = [];
+  const handover = handovers(views);
+  const painted = /* @__PURE__ */ new Set();
   for (const view of views) {
     if (view.effStart === null || view.effEnd === null) continue;
     const label = safeLabel(view.name, view.index).slice(0, 60);
+    const next = handover.get(view.id)?.to ?? null;
     for (let pos = view.effStart; pos <= view.effEnd; pos++) {
       if (out.length >= DAY_TINT_MAX) return out;
       const dayId = idx.dayIdByPos[pos - 1];
-      if (dayId === void 0) continue;
+      if (dayId === void 0 || painted.has(dayId)) continue;
+      painted.add(dayId);
+      if (next && pos === view.effEnd) {
+        out.push(travelTint(dayId, view, next, mode));
+        continue;
+      }
       out.push(
         mode === "full-day" ? { dayId, color: view.color, label } : mode === "badge-only" ? { dayId, badgeColor: view.color, label } : { dayId, headerColor: view.color, badgeColor: view.color, label }
       );
     }
   }
   return out;
+}
+function travelTint(dayId, from, to, mode) {
+  const label = clip(`${safeLabel(from.name, from.index)} \u2192 ${safeLabel(to.name, to.index)}`, 60);
+  if (mode === "badge-only") return { dayId, badgeColor: to.color, label };
+  if (mode === "full-day") return { dayId, headerColor: from.color, badgeColor: to.color, activityColor: to.color, label };
+  return { dayId, headerColor: from.color, badgeColor: to.color, label };
 }
 async function readTintMode(ctx) {
   try {
@@ -1090,7 +1177,7 @@ function buildNightStops(accommodations, idx) {
   }
   return nights;
 }
-function legPoints(days, start, end, nights) {
+function legPoints(days, start, end, nights, lastNight) {
   const raw = [];
   for (let pos = start; pos <= end; pos++) {
     const day = days[pos - 1];
@@ -1098,16 +1185,18 @@ function legPoints(days, start, end, nights) {
     for (const assignment of day.assignments ?? []) {
       raw.push([assignment.place?.lat, assignment.place?.lng]);
     }
-    const stay = nights.get(pos);
+    const stay = pos <= lastNight ? nights.get(pos) : void 0;
     if (stay) raw.push(stay);
   }
   return raw;
 }
 function buildFeatures(views, days, nights = /* @__PURE__ */ new Map()) {
+  const handover = handovers(views);
   const live = [];
   for (const view of views) {
     if (view.effStart === null || view.effEnd === null) continue;
-    live.push({ view, path: cleanPath(legPoints(days, view.effStart, view.effEnd, nights)) });
+    const lastNight = legNights(view, handover.get(view.id))?.[1] ?? 0;
+    live.push({ view, path: cleanPath(legPoints(days, view.effStart, view.effEnd, nights, lastNight)) });
   }
   const allowance = allocateBudget(
     live.map((l) => l.path.length),
@@ -1228,7 +1317,10 @@ async function getSections(tripId, ctx) {
     ]);
     const idx = buildDayIndex(days);
     const views = resolveAll(rows2, idx);
-    const counts = new Map(views.map((v) => [v.id, countsForSegment(v, days, reservations, accommodations, idx)]));
+    const handover = handovers(views);
+    const counts = new Map(
+      views.map((v) => [v.id, countsForSegment(v, days, reservations, accommodations, idx, handover.get(v.id))])
+    );
     return buildSections(views, idx.count, counts);
   } catch (err) {
     ctx.log.warn("pdfSectionProvider failed", {

@@ -113,6 +113,8 @@ export interface DetailDay {
   title: string | null;
   places: DetailPlace[];
   notes: Array<{ text: string; time: string | null }>;
+  /** Set on a travel day shared with a neighbouring leg (#10): who is left, who is reached. */
+  travel: { from: string; to: string } | null;
 }
 
 export interface DetailBooking {

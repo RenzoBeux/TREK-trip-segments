@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildMonths, renderCalendar, renderLegend, segmentByPosition } from '../../client-src/views/calendar';
+import { buildMonths, nextByPosition, renderCalendar, renderLegend, segmentByPosition } from '../../client-src/views/calendar';
 import { colorFill, hexForTone } from '../../src/shared/palette';
 import type { OverviewDay, OverviewPayload, SegmentView } from '../../src/shared/types';
 import type { Tone } from '../../src/shared/host-types';
@@ -67,6 +67,12 @@ describe('day ownership', () => {
   it('ignores legs that fall outside the trip', () => {
     const gone = { ...view(9, 40, 45), effStart: null, effEnd: null, status: 'out_of_range' as const };
     expect(segmentByPosition([gone], 3).every((s) => s === null)).toBe(true);
+  });
+
+  it('gives a travel day to the leg being left, and notes the leg reached (#10)', () => {
+    const legs = [view(1, 1, 3), view(2, 3, 5)];
+    expect(segmentByPosition(legs, 6).map((s) => s?.id ?? null)).toEqual([1, 1, 1, 2, 2, null]);
+    expect(nextByPosition(legs, 6).map((s) => s?.id ?? null)).toEqual([null, null, 2, null, null, null]);
   });
 });
 
@@ -208,5 +214,46 @@ describe('selection', () => {
     const on = node.querySelectorAll('.seg-legend-item--on');
     expect(on).toHaveLength(1);
     expect(on[0]?.textContent).toContain('Leg 2');
+  });
+});
+
+describe('travel days in the calendar (#10)', () => {
+  const legs = () => [view(1, 1, 3, 'default', 'Tokyo'), { ...view(2, 3, 5, 'default', 'Kyoto'), color: '#DC2626' }];
+  const travelCell = () => node.querySelector<HTMLButtonElement>('.seg-cal-cell--travel');
+
+  it('splits the shared day between both legs, in the direction of travel', () => {
+    renderCalendar(node, overview(makeDays(6, '2026-04-10'), legs()), null, vi.fn());
+    const cells = node.querySelectorAll('.seg-cal-cell--travel');
+    const cell = travelCell()!;
+
+    expect(cells).toHaveLength(1);
+    expect(cell.querySelector('.seg-cal-pos')?.textContent).toBe('D3');
+    expect(cell.style.backgroundImage).toContain(colorFill('#4F46E5', 0.18));
+    expect(cell.style.backgroundImage).toContain(colorFill('#DC2626', 0.18));
+    expect(cell.getAttribute('title')).toContain('Travel day: Tokyo → Kyoto');
+  });
+
+  it('opens the leg being left, or the leg reached when that one is already open', () => {
+    const onOpen = vi.fn();
+    renderCalendar(node, overview(makeDays(6, '2026-04-10'), legs()), null, onOpen);
+    travelCell()!.click();
+    expect(onOpen).toHaveBeenLastCalledWith(1);
+
+    renderCalendar(node, overview(makeDays(6, '2026-04-10'), legs()), 1, onOpen);
+    travelCell()!.click();
+    expect(onOpen).toHaveBeenLastCalledWith(2);
+  });
+
+  it('rings the travel day with either of its legs open', () => {
+    for (const open of [1, 2]) {
+      renderCalendar(node, overview(makeDays(6, '2026-04-10'), legs()), open, vi.fn());
+      expect(travelCell()!.classList.contains('seg-cal-cell--sel')).toBe(true);
+      expect(travelCell()!.classList.contains('seg-cal-cell--dim')).toBe(false);
+    }
+  });
+
+  it('splits the shared day in the undated ordinal grid too', () => {
+    renderCalendar(node, overview(makeDays(6, null), legs()), null, vi.fn());
+    expect(travelCell()?.querySelector('.seg-cal-pos')?.textContent).toBe('D3');
   });
 });

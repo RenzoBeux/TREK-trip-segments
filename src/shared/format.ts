@@ -105,6 +105,21 @@ export function safeLabel(name: string, index: number): string {
 }
 
 /**
+ * Cut text to at most `max` UTF-16 units — the length the host checks — ending in
+ * an ellipsis when cut, and never splitting a surrogate pair. For labels that join
+ * two leg names, which can each be 60 characters on their own.
+ */
+export function clip(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let out = '';
+  for (const ch of text) {
+    if (out.length + ch.length > max - 1) break;
+    out += ch;
+  }
+  return `${out.trimEnd()}…`;
+}
+
+/**
  * Variation selectors, ZWJ and the keycap combiner. Listed by code point so no
  * invisible characters end up in this source file.
  */

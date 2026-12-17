@@ -126,3 +126,20 @@ describe('booking codes honour blur_booking_codes', () => {
     expect(meta?.textContent).not.toContain('ABC123');
   });
 });
+
+describe('travel days in the leg panel (#10)', () => {
+  it('marks a travel day with where it goes from and to', () => {
+    setContext(undefined);
+    const day = { id: 7, pos: 3, date: '2026-04-12', title: null, places: [], notes: [] };
+    const node = document.createElement('div');
+    renderDetailPanel(
+      node,
+      segment,
+      { ...payload, days: [{ ...day, travel: { from: 'Tokyo', to: 'Kyoto' } }, { ...day, id: 8, pos: 2, travel: null }] },
+      () => {},
+    );
+
+    const chips = [...node.querySelectorAll('.seg-day-head .trek-chip')].map((c) => c.textContent);
+    expect(chips).toEqual(['travel day · Tokyo → Kyoto']);
+  });
+});

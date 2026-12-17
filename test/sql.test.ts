@@ -120,9 +120,32 @@ describe('insert guard', () => {
     await insertSegmentIfFree(ctx, 1, seg('Tokyo', 1, 5));
 
     expect(await insertSegmentIfFree(ctx, 1, seg('Inside', 2, 3))).toBeNull();
-    expect(await insertSegmentIfFree(ctx, 1, seg('Straddles start', 1, 1))).toBeNull();
-    expect(await insertSegmentIfFree(ctx, 1, seg('Straddles end', 5, 9))).toBeNull();
+    expect(await insertSegmentIfFree(ctx, 1, seg('Straddles start', 1, 2))).toBeNull();
+    expect(await insertSegmentIfFree(ctx, 1, seg('Straddles end', 4, 9))).toBeNull();
     expect(await insertSegmentIfFree(ctx, 1, seg('Encloses', 1, 12))).toBeNull();
+    expect(await insertSegmentIfFree(ctx, 1, seg('Same days', 1, 5))).toBeNull();
+    ctx.close();
+  });
+
+  // The SQL restates validate.ts's rule; this keeps the two from drifting apart.
+  it('allows a travel day shared with a neighbour, but never a third leg on it (#10)', async () => {
+    const ctx = await freshDb();
+    await insertSegmentIfFree(ctx, 1, seg('Tokyo', 1, 5));
+
+    expect(await insertSegmentIfFree(ctx, 1, seg('Kyoto', 5, 9))).not.toBeNull();
+    expect(await insertSegmentIfFree(ctx, 1, seg('Stopover', 5, 5))).toBeNull();
+    expect(await insertSegmentIfFree(ctx, 1, seg('Osaka', 9, 12))).not.toBeNull();
+    expect(await insertSegmentIfFree(ctx, 1, seg('Flight in', 1, 1))).not.toBeNull();
+    expect(await insertSegmentIfFree(ctx, 1, seg('Flight in, again', 1, 1))).toBeNull();
+    expect((await listSegments(ctx, 1)).map((s) => s.name)).toEqual(['Flight in', 'Tokyo', 'Kyoto', 'Osaka']);
+    ctx.close();
+  });
+
+  it('refuses a one-day leg on the only day of another', async () => {
+    const ctx = await freshDb();
+    await insertSegmentIfFree(ctx, 1, seg('Layover', 7, 7));
+
+    expect(await insertSegmentIfFree(ctx, 1, seg('Same day', 7, 7))).toBeNull();
     ctx.close();
   });
 
@@ -181,7 +204,20 @@ describe('update guard', () => {
     await insertSegmentIfFree(ctx, 1, seg('Tokyo', 1, 5));
     const second = await insertSegmentIfFree(ctx, 1, seg('Kanazawa', 6, 9));
 
-    expect(await updateSegmentIfFree(ctx, 1, second!.id, seg('Kanazawa', 5, 9))).toBeNull();
+    expect(await updateSegmentIfFree(ctx, 1, second!.id, seg('Kanazawa', 4, 9))).toBeNull();
+    ctx.close();
+  });
+
+  it('lets a leg move onto a travel day, and keep it while being edited (#10)', async () => {
+    const ctx = await freshDb();
+    await insertSegmentIfFree(ctx, 1, seg('Tokyo', 1, 5));
+    const second = await insertSegmentIfFree(ctx, 1, seg('Kanazawa', 6, 9));
+    const third = await insertSegmentIfFree(ctx, 1, seg('Kyoto', 10, 12));
+
+    expect(await updateSegmentIfFree(ctx, 1, second!.id, seg('Kanazawa', 5, 9))).not.toBeNull();
+    expect(await updateSegmentIfFree(ctx, 1, second!.id, seg('Kanazawa, renamed', 5, 9))).not.toBeNull();
+    // Day 5 already holds Tokyo and Kanazawa.
+    expect(await updateSegmentIfFree(ctx, 1, third!.id, seg('Kyoto', 5, 5))).toBeNull();
     ctx.close();
   });
 
