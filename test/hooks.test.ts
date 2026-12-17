@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildDayIndex, resolveAll } from '../src/shared/drift';
+import { buildDayIndex, handovers, resolveAll } from '../src/shared/drift';
 import { allocateBudget, cleanPath, decimate, isFiniteLatLng } from '../src/server/geometry';
 import { buildItems } from '../src/server/hooks/day-schedule';
 import { buildTints } from '../src/server/hooks/day-tint';
@@ -401,6 +401,7 @@ describe('pdfSectionProvider', () => {
         { id: 601, trip_id: 1, start_day_id: 1000, end_day_id: 1002, reservation_title: 'B' },
       ],
       idx,
+      undefined,
     );
 
     expect(counts.places).toBe(6); // 3 days x 2 stops
@@ -421,7 +422,7 @@ describe('pdfSectionProvider', () => {
       { id: 4, trip_id: 1, start_day_id: 1011, end_day_id: 1011 }, // day-use room on day 12
     ];
 
-    expect(views.map((v) => countsForSegment(v, days, [], stays, idx).stays)).toEqual([1, 1, 2]);
+    expect(views.map((v) => countsForSegment(v, days, [], stays, idx, undefined).stays)).toEqual([1, 1, 2]);
   });
 });
 
@@ -619,5 +620,89 @@ describe('dayTintProvider', () => {
   it('keeps labels inside the host cap', () => {
     const tints = buildTints(resolveAll([row(1, 1, 2, 'x'.repeat(200))], idx), idx);
     expect(tints.every((t) => (t.label ?? '').length <= 60 && (t.label ?? '').length > 0)).toBe(true);
+  });
+});
+
+describe('travel days shared by two legs (#10)', () => {
+  const days = daysWithStops(12, 2);
+  const idx = buildDayIndex(days);
+  const TOKYO = '#2563EB';
+  const KYOTO = '#DC2626';
+  const legs = () =>
+    resolveAll([{ ...row(1, 1, 5, 'Tokyo'), color: TOKYO }, { ...row(2, 5, 9, 'Kyoto'), color: KYOTO }], idx);
+
+  it('tints the travel day once, the header in the leg left and the badge in the leg reached', () => {
+    const tints = buildTints(legs(), idx, 'header-badge');
+    const day5 = tints.filter((t) => t.dayId === 1004);
+
+    expect(tints).toHaveLength(9); // days 1–9, the travel day counted once
+    expect(day5).toEqual([{ dayId: 1004, headerColor: TOKYO, badgeColor: KYOTO, label: 'Tokyo → Kyoto' }]);
+    expect(tints.find((t) => t.dayId === 1003)).toMatchObject({ headerColor: TOKYO, badgeColor: TOKYO });
+    expect(tints.find((t) => t.dayId === 1005)).toMatchObject({ headerColor: KYOTO, badgeColor: KYOTO });
+  });
+
+  it('splits the travel day in every tint mode, and the badge always names the leg reached', () => {
+    const day5 = (mode: 'full-day' | 'badge-only') => buildTints(legs(), idx, mode).find((t) => t.dayId === 1004);
+
+    expect(day5('full-day')).toEqual({
+      dayId: 1004,
+      headerColor: TOKYO,
+      badgeColor: KYOTO,
+      activityColor: KYOTO,
+      label: 'Tokyo → Kyoto',
+    });
+    expect(day5('badge-only')).toEqual({ dayId: 1004, badgeColor: KYOTO, label: 'Tokyo → Kyoto' });
+  });
+
+  it('keeps the travel-day tooltip within the host limit for long names', () => {
+    const long = resolveAll([row(1, 1, 5, 'x'.repeat(60)), row(2, 5, 9, 'y'.repeat(60))], idx);
+    const label = buildTints(long, idx).find((t) => t.dayId === 1004)?.label ?? '';
+    expect(label.length).toBeLessThanOrEqual(60);
+    expect(label.startsWith('x')).toBe(true);
+  });
+
+  it('marks the travel day with one banner, naming the leg it comes from', () => {
+    const items = buildItems(legs(), idx);
+
+    expect(items.map((i) => i.id)).toEqual(['seg-1-start', 'seg-2-start', 'seg-2-end']);
+    expect(items[1]).toMatchObject({ dayId: 1004, position: 'start' });
+    expect(items[1]?.label).toBe('Kyoto begins - leg 2 of 2, 5 days, travel day from Tokyo');
+  });
+
+  it('keeps a travel-day banner within the host limit for long names', () => {
+    const long = resolveAll([row(1, 1, 5, 'x'.repeat(60)), row(2, 5, 9, 'y'.repeat(60))], idx);
+    expect(buildItems(long, idx).every((i) => i.label.length <= 120)).toBe(true);
+  });
+
+  it('draws the travel day in both lines, but only the leg reached goes to sleep there', () => {
+    const TOKYO_HOTEL: [number, number] = [10, 10];
+    const KYOTO_HOTEL: [number, number] = [20, 20];
+    const nights = new Map<number, [number, number]>([
+      [4, TOKYO_HOTEL],
+      [5, KYOTO_HOTEL],
+      [6, KYOTO_HOTEL],
+    ]);
+    const [tokyo, kyoto] = buildFeatures(legs(), days, nights);
+    const day5Stop = [days[4]!.assignments![1]!.place!.lat, days[4]!.assignments![1]!.place!.lng];
+
+    expect(tokyo?.points?.at(-1)).toEqual(day5Stop); // ends at the last stop of the travel day
+    expect(tokyo?.points).not.toContainEqual(KYOTO_HOTEL);
+    expect(kyoto?.points?.[0]).toEqual([days[4]!.assignments![0]!.place!.lat, days[4]!.assignments![0]!.place!.lng]);
+    expect(kyoto?.points).toContainEqual(KYOTO_HOTEL);
+  });
+
+  it('counts the travel day\'s places and bookings in both legs, its night only in the leg reached', () => {
+    const views = legs();
+    const h = handovers(views);
+    const bookings = [{ id: 1, trip_id: 1, title: 'Shinkansen', day_id: 1004 }];
+    const stays: HostAccommodation[] = [
+      { id: 1, trip_id: 1, start_day_id: 1000, end_day_id: 1004 }, // Tokyo hotel, out on day 5
+      { id: 2, trip_id: 1, start_day_id: 1004, end_day_id: 1009 }, // Kyoto hotel, in on day 5
+    ];
+    const counts = views.map((v) => countsForSegment(v, days, bookings, stays, idx, h.get(v.id)));
+
+    expect(counts.map((c) => c.places)).toEqual([10, 10]);
+    expect(counts.map((c) => c.bookings)).toEqual([1, 1]);
+    expect(counts.map((c) => c.stays)).toEqual([1, 1]);
   });
 });

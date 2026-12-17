@@ -1,7 +1,7 @@
 import { button, chip, clear, el, muted } from '../dom';
 import { shouldBlurCodes } from '../bridge';
 import { toneChipClass } from '../../src/shared/palette';
-import { dayRangeLabel, plural, segmentRangeLabel, shortDate } from '../../src/shared/format';
+import { clip, dayRangeLabel, plural, segmentRangeLabel, shortDate } from '../../src/shared/format';
 import type { DetailBooking, DetailDay, DetailPayload, DetailStay, SegmentView } from '../../src/shared/types';
 
 /**
@@ -37,6 +37,8 @@ function dayRow(day: DetailDay): HTMLElement {
     el('span', { class: 'seg-day-caret', text: isOpen ? '−' : '+' }),
     el('span', { class: 'seg-day-label', text: `Day ${day.pos}` }),
     el('span', { class: 'trek-faint', text: [shortDate(day.date), day.title].filter(Boolean).join(' · ') }),
+    // Explains why this day also shows up in the neighbouring leg (#10).
+    day.travel ? chip(clip(`travel day · ${day.travel.from} → ${day.travel.to}`, 60)) : null,
     el('span', { class: 'trek-faint seg-day-count', text: summary.join(', ') || 'nothing planned' }),
   ]);
 

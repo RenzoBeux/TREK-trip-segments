@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { buildDayIndex, coveredDayCount, resolveAll, resolveSegment, spanTouches, uncoveredRanges } from '../src/shared/drift';
+import {
+  buildDayIndex,
+  coveredDayCount,
+  handovers,
+  legNights,
+  resolveAll,
+  resolveSegment,
+  spanTouches,
+  uncoveredRanges,
+} from '../src/shared/drift';
 import {
   accommodationSpan,
   dedupeAccommodations,
@@ -7,7 +16,7 @@ import {
   reservationSpan,
   usableBookings,
 } from '../src/shared/filter';
-import { dateRangeLabel, dayRangeLabel, nightsBetween, rangesToText, safeLabel, shortDate } from '../src/shared/format';
+import { clip, dateRangeLabel, dayRangeLabel, nightsBetween, rangesToText, safeLabel, shortDate } from '../src/shared/format';
 import {
   PALETTE,
   hexForTone,
@@ -17,7 +26,7 @@ import {
   toneChipClass,
   toneForColor,
 } from '../src/shared/palette';
-import { findOverlap, normalizeName, rangesOverlap, validateSegmentInput } from '../src/shared/validate';
+import { findOverlap, normalizeName, rangesOverlap, sharesTravelDay, validateSegmentInput } from '../src/shared/validate';
 import { makeDays } from './helpers';
 import type { HostAccommodation, HostDay, HostReservation } from '../src/shared/host-types';
 import type { SegmentInput, SegmentRow } from '../src/shared/types';
@@ -114,6 +123,51 @@ describe('drift resolution', () => {
     expect(views.map((v) => v.id)).toEqual([1, 2, 3]);
     expect(views.map((v) => v.index)).toEqual([0, 1, 2]);
   });
+
+  it('puts a one-day leg before the leg it hands over to on the same day', () => {
+    const views = resolveAll([row(1, 5, 9), row(2, 5, 5)], idx);
+    expect(views.map((v) => v.id)).toEqual([2, 1]);
+  });
+});
+
+describe('travel days (#10)', () => {
+  const idx = buildDayIndex(makeDays(12));
+
+  it('pairs each leg with the legs it shares a travel day with', () => {
+    const views = resolveAll([row(1, 1, 5), row(2, 5, 9), row(3, 10, 12)], idx);
+    const h = handovers(views);
+
+    expect(h.get(1)).toEqual({ from: null, to: views[1] });
+    expect(h.get(2)).toEqual({ from: views[0], to: null }); // 9→10 is adjacency, not a travel day
+    expect(h.get(3)).toEqual({ from: null, to: null });
+  });
+
+  it('lets a one-day leg take over on a travel day', () => {
+    const views = resolveAll([row(1, 1, 3), row(2, 3, 3), row(3, 4, 6)], idx);
+    const h = handovers(views);
+    expect(h.get(1)?.to?.id).toBe(2);
+    expect(h.get(2)).toMatchObject({ from: { id: 1 }, to: null });
+  });
+
+  it('gives the night of a travel day to the leg being reached', () => {
+    const views = resolveAll([row(1, 1, 5), row(2, 5, 9), row(3, 9, 9)], idx);
+    const h = handovers(views);
+
+    expect(legNights(views[0]!, h.get(1))).toEqual([1, 4]);
+    expect(legNights(views[1]!, h.get(2))).toEqual([5, 8]);
+    expect(legNights(views[2]!, h.get(3))).toEqual([9, 9]);
+  });
+
+  it('leaves a one-day leg that hands over with no night of its own', () => {
+    const views = resolveAll([row(1, 1, 1), row(2, 1, 4)], idx);
+    expect(legNights(views[0]!, handovers(views).get(1))).toBeNull();
+  });
+
+  it('counts a travel day once towards coverage', () => {
+    const views = resolveAll([row(1, 1, 5), row(2, 5, 9)], idx);
+    expect(coveredDayCount(views, 12)).toBe(9);
+    expect(uncoveredRanges(views, 12)).toEqual([[10, 12]]);
+  });
 });
 
 describe('coverage gaps', () => {
@@ -183,19 +237,52 @@ describe('validation', () => {
   });
 
   /** Adjacency is the normal case for legs — it must not read as a collision. */
-  it('treats a shared boundary day as overlap but adjacency as legal', () => {
+  it('allows adjacent legs and legs sharing a travel day (#10)', () => {
     expect(rangesOverlap(1, 5, 5, 9)).toBe(true);
     expect(rangesOverlap(1, 5, 6, 9)).toBe(false);
 
     const existing = [row(1, 1, 5)];
-    expect(validateSegmentInput(input(5, 9), { ...opts, existing })).toContain('overlap');
     expect(validateSegmentInput(input(6, 9), { ...opts, existing })).toEqual([]);
+    expect(validateSegmentInput(input(5, 9), { ...opts, existing })).toEqual([]); // leaves on day 5
+    expect(validateSegmentInput(input(1, 1), { ...opts, existing })).toEqual([]); // a flight landing on day 1
+  });
+
+  it('refuses any overlap that is more than one travel day', () => {
+    const existing = [row(1, 3, 6)];
+    for (const [start, end] of [
+      [4, 9], // two shared days
+      [1, 4], // two shared days, from the other side
+      [4, 5], // inside
+      [1, 9], // around
+      [3, 6], // the same days
+    ] as const) {
+      expect(validateSegmentInput(input(start, end), { ...opts, existing }), `${start}-${end}`).toContain('overlap');
+    }
+  });
+
+  it('never puts a third leg on a travel day', () => {
+    const existing = [row(1, 1, 5), row(2, 5, 9)];
+    expect(validateSegmentInput(input(5, 5), { ...opts, existing })).toContain('overlap');
+
+    // Two one-day legs on the same day: neither is the one being left.
+    expect(validateSegmentInput(input(7, 7), { ...opts, existing: [row(1, 7, 7)] })).toContain('overlap');
   });
 
   it('does not let a segment collide with itself while being edited', () => {
     const existing = [row(1, 1, 5), row(2, 6, 9)];
     expect(findOverlap({ start_day: 1, end_day: 5 }, existing, 1)).toBeNull();
-    expect(findOverlap({ start_day: 1, end_day: 6 }, existing, 1)?.id).toBe(2);
+    expect(findOverlap({ start_day: 1, end_day: 6 }, existing, 1)).toBeNull(); // now a travel day
+    expect(findOverlap({ start_day: 1, end_day: 7 }, existing, 1)?.id).toBe(2);
+    // Moving the middle leg onto its own neighbour's travel day is still fine.
+    expect(findOverlap({ start_day: 5, end_day: 5 }, [row(1, 1, 5), row(2, 5, 9)], 2)).toBeNull();
+  });
+
+  it('agrees with sharesTravelDay on what a travel day is', () => {
+    expect(sharesTravelDay(1, 5, 5, 9)).toBe(true);
+    expect(sharesTravelDay(5, 9, 1, 5)).toBe(true);
+    expect(sharesTravelDay(5, 5, 5, 9)).toBe(true);
+    expect(sharesTravelDay(5, 5, 5, 5)).toBe(false);
+    expect(sharesTravelDay(1, 6, 5, 9)).toBe(false);
   });
 
   it('reports the limit only when creating', () => {
@@ -290,6 +377,14 @@ describe('bookings and stays', () => {
 });
 
 describe('formatting', () => {
+  it('clips a long label to the host limit without splitting a character', () => {
+    expect(clip('Tokyo → Kyoto', 60)).toBe('Tokyo → Kyoto');
+    expect(clip('a'.repeat(70), 60)).toBe(`${'a'.repeat(59)}…`);
+    expect(clip('a'.repeat(70), 60)).toHaveLength(60);
+    const astral = clip(`${'a'.repeat(58)}\u{1D400}\u{1D400}`, 60);
+    expect(astral).toBe(`${'a'.repeat(58)}…`); // the pair does not fit beside the ellipsis
+  });
+
   /** A bare ISO date through `new Date()` renders as the previous day west of UTC. */
   it('formats a date without a timezone shift', () => {
     expect(shortDate('2026-01-01')).toBe('Jan 1');

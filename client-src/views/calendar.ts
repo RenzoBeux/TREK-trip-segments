@@ -1,4 +1,5 @@
 import { clear, el } from '../dom';
+import { handovers } from '../../src/shared/drift';
 import { colorFill } from '../../src/shared/palette';
 import { WEEKDAYS, dateParts, daysInMonth, mondayIndex, monthLabel, plural, shortDate } from '../../src/shared/format';
 import type { OverviewDay, OverviewPayload, SegmentView } from '../../src/shared/types';
@@ -17,6 +18,8 @@ export interface CalendarCell {
   /** 1-based trip day position, or null when the date is outside the trip. */
   pos: number | null;
   segment: SegmentView | null;
+  /** On a travel day (#10), the leg reached; `segment` is then the leg being left. */
+  next: SegmentView | null;
   day: OverviewDay | null;
 }
 
@@ -26,14 +29,28 @@ export interface CalendarMonth {
   cells: CalendarCell[];
 }
 
-/** Which leg owns each day position. */
+/**
+ * Which leg owns each day position. On a travel day that is the leg being left:
+ * the first leg to claim a day keeps it, as the host does with day tints.
+ */
 export function segmentByPosition(segments: readonly SegmentView[], dayCount: number): Array<SegmentView | null> {
   const owner: Array<SegmentView | null> = new Array(dayCount).fill(null);
   for (const view of segments) {
     if (view.effStart === null || view.effEnd === null) continue;
-    for (let pos = view.effStart; pos <= view.effEnd; pos++) owner[pos - 1] = view;
+    for (let pos = view.effStart; pos <= view.effEnd; pos++) owner[pos - 1] ??= view;
   }
   return owner;
+}
+
+/** The leg reached on each travel day, null on every other day. */
+export function nextByPosition(segments: readonly SegmentView[], dayCount: number): Array<SegmentView | null> {
+  const next: Array<SegmentView | null> = new Array(dayCount).fill(null);
+  const handover = handovers(segments);
+  for (const view of segments) {
+    const to = handover.get(view.id)?.to;
+    if (to && view.effEnd !== null && view.effEnd <= dayCount) next[view.effEnd - 1] = to;
+  }
+  return next;
 }
 
 /**
@@ -47,11 +64,16 @@ export function segmentByPosition(segments: readonly SegmentView[], dayCount: nu
  */
 export function buildMonths(data: OverviewPayload): CalendarMonth[] {
   const owner = segmentByPosition(data.segments, data.dayCount);
+  const reached = nextByPosition(data.segments, data.dayCount);
 
-  const byDate = new Map<string, { day: OverviewDay; segment: SegmentView | null }>();
+  const byDate = new Map<string, { day: OverviewDay; segment: SegmentView | null; next: SegmentView | null }>();
   for (const day of data.days) {
     if (!day.date) continue;
-    byDate.set(day.date.slice(0, 10), { day, segment: owner[day.pos - 1] ?? null });
+    byDate.set(day.date.slice(0, 10), {
+      day,
+      segment: owner[day.pos - 1] ?? null,
+      next: reached[day.pos - 1] ?? null,
+    });
   }
   if (byDate.size === 0) return [];
 
@@ -66,7 +88,9 @@ export function buildMonths(data: OverviewPayload): CalendarMonth[] {
     .sort((a, b) => a[0].localeCompare(b[0]))
     .map(([key, { y, m }]) => {
       const cells: CalendarCell[] = [];
-      for (let i = 0; i < mondayIndex(y, m, 1); i++) cells.push({ date: null, pos: null, segment: null, day: null });
+      for (let i = 0; i < mondayIndex(y, m, 1); i++) {
+        cells.push({ date: null, pos: null, segment: null, next: null, day: null });
+      }
 
       for (let date = 1; date <= daysInMonth(y, m); date++) {
         const iso = `${y}-${String(m).padStart(2, '0')}-${String(date).padStart(2, '0')}`;
@@ -75,6 +99,7 @@ export function buildMonths(data: OverviewPayload): CalendarMonth[] {
           date,
           pos: hit ? hit.day.pos : null,
           segment: hit ? hit.segment : null,
+          next: hit ? hit.next : null,
           day: hit ? hit.day : null,
         });
       }
@@ -92,9 +117,9 @@ function cellNode(cell: CalendarCell, selectedId: number | null, onOpen: (id: nu
     ]);
   }
 
-  const { segment } = cell;
+  const { segment, next } = cell;
   const title = [
-    segment ? segment.name : 'Not in any leg',
+    segment ? (next ? `Travel day: ${segment.name} → ${next.name}` : segment.name) : 'Not in any leg',
     `Day ${cell.pos}`,
     shortDate(cell.day?.date ?? null),
     cell.day?.title,
@@ -104,14 +129,19 @@ function cellNode(cell: CalendarCell, selectedId: number | null, onOpen: (id: nu
     .join(' · ');
 
   // With a leg open, its days are ringed and the rest recede — so the panel
-  // below is unambiguously about the highlighted days.
-  const selected = segment !== null && segment.id === selectedId;
+  // below is unambiguously about the highlighted days. A travel day belongs to
+  // both of its legs.
+  const selected = segment !== null && (segment.id === selectedId || next?.id === selectedId);
   const dimmed = selectedId !== null && !selected;
+  // A travel day opens the leg being left, or, when that one is already open, the
+  // leg being reached — so both are a click away from the same cell.
+  const target = next && segment?.id === selectedId ? next : segment;
 
   const node = el(segment ? 'button' : 'div', {
     class: [
       'seg-cal-cell seg-cal-cell--in',
       segment ? '' : 'seg-cal-cell--bare',
+      next ? 'seg-cal-cell--travel' : '',
       selected ? 'seg-cal-cell--sel' : '',
       dimmed ? 'seg-cal-cell--dim' : '',
     ]
@@ -119,10 +149,8 @@ function cellNode(cell: CalendarCell, selectedId: number | null, onOpen: (id: nu
       .join(' '),
     title,
     ...(segment ? { attrs: { type: 'button', 'aria-label': title } } : {}),
-    ...(segment
-        ? { style: { backgroundColor: colorFill(segment.color, 0.18), borderColor: segment.color } }
-      : {}),
-    ...(segment ? { on: { click: () => onOpen(segment.id) } } : {}),
+    ...(segment ? { style: cellStyle(segment, next) } : {}),
+    ...(target ? { on: { click: () => onOpen(target.id) } } : {}),
   }, [
     el('span', { class: 'seg-cal-date', text: String(cell.date) }),
     el('span', { class: 'seg-cal-pos', text: `D${cell.pos}` }),
@@ -135,6 +163,20 @@ function cellNode(cell: CalendarCell, selectedId: number | null, onOpen: (id: nu
   ]);
 
   return node;
+}
+
+/**
+ * A leg's tint and rail. A travel day is split on the diagonal, the leg being
+ * left in the top-left half and on the left rail, the leg being reached in the
+ * bottom-right half, so it reads left to right in the direction of travel.
+ */
+function cellStyle(segment: SegmentView, next: SegmentView | null): Partial<CSSStyleDeclaration> {
+  if (!next) return { backgroundColor: colorFill(segment.color, 0.18), borderColor: segment.color };
+  return {
+    backgroundColor: 'transparent',
+    backgroundImage: `linear-gradient(135deg, ${colorFill(segment.color, 0.18)} 50%, ${colorFill(next.color, 0.18)} 50%)`,
+    borderColor: `${segment.color} ${next.color} ${next.color} ${segment.color}`,
+  };
 }
 
 /** Colour key, so a cell's tint is readable without hovering. */
@@ -173,12 +215,16 @@ function renderOrdinalGrid(
   onOpen: (id: number) => void,
 ): void {
   const owner = segmentByPosition(data.segments, data.dayCount);
+  const reached = nextByPosition(data.segments, data.dayCount);
   const grid = el('div', { class: 'seg-cal-grid' });
 
   for (let pos = 1; pos <= data.dayCount; pos++) {
-    const segment = owner[pos - 1] ?? null;
     grid.append(
-      cellNode({ date: pos, pos, segment, day: data.days[pos - 1] ?? null }, selectedId, onOpen),
+      cellNode(
+        { date: pos, pos, segment: owner[pos - 1] ?? null, next: reached[pos - 1] ?? null, day: data.days[pos - 1] ?? null },
+        selectedId,
+        onOpen,
+      ),
     );
   }
 

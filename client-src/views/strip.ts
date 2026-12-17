@@ -1,4 +1,5 @@
 import { el, clear } from '../dom';
+import { handovers } from '../../src/shared/drift';
 import { segmentRangeLabel } from '../../src/shared/format';
 import type { SegmentView } from '../../src/shared/types';
 
@@ -18,18 +19,25 @@ export interface StripBar {
  * unreadable and a lot of DOM. Bars keep the node count proportional to the
  * number of legs (at most 40) no matter how long the trip is, and the gaps
  * between them show through as uncovered days.
+ *
+ * Two legs sharing a travel day (#10) each give up half of it, so they meet in
+ * the middle of that day instead of one painting over the other.
  */
 export function stripGeometry(views: readonly SegmentView[], dayCount: number): StripBar[] {
   if (dayCount <= 0) return [];
 
+  const handover = handovers(views);
   const bars: StripBar[] = [];
   for (const view of views) {
     if (view.effStart === null || view.effEnd === null) continue;
+    const { from, to } = handover.get(view.id) ?? { from: null, to: null };
+    const lo = view.effStart - 1 + (from ? 0.5 : 0);
+    const hi = view.effEnd - (to ? 0.5 : 0);
     bars.push({
       id: view.id,
       hex: view.color,
-      leftPct: ((view.effStart - 1) / dayCount) * 100,
-      widthPct: (view.effLength / dayCount) * 100,
+      leftPct: (lo / dayCount) * 100,
+      widthPct: ((hi - lo) / dayCount) * 100,
       label: `${view.name} - ${segmentRangeLabel(view.effStart, view.effEnd, view.startDate, view.endDate)}`,
       faded: view.status === 'clipped',
     });

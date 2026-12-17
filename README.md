@@ -7,8 +7,12 @@ months across Japan and Thailand, where day 78 tells you nothing about where you
 Segments lets you draw legs over that list — Tokyo, Kanazawa, Bangkok — give each one a colour, and
 then read the trip through them.
 
-Each leg is a range of days with a name and a colour. Legs may not overlap, but they may leave gaps,
-and the plugin shows you which days are not yet part of any leg so nothing quietly falls through. A
+Each leg is a range of days with a name and a colour. Legs may leave gaps, and the plugin shows you
+which days are not yet part of any leg so nothing quietly falls through. Legs may not overlap, with
+one exception: a leg may start on the last day of the one before it, so the day you travel from
+Tokyo to Kyoto belongs to both. A shared travel day is split between the two colours on the calendar
+and the colour bar, counts its places and bookings in both legs, and gives its night (and the stay
+booked for it) to the leg you arrive in. A
 leg is anchored to positions in the day list rather than to calendar dates, so it keeps working on a
 trip whose dates are still undecided. When you insert or delete days later, legs are re-resolved on
 read: one that now runs past the end of the trip is shown as shortened, and one that has fallen off
@@ -17,7 +21,7 @@ the end entirely is greyed out and contributes nothing until you fix it.
 The plugin adds a Segments tab to the trip planner, placed directly after Plan. From there you can
 create, edit and delete legs, see the whole trip as a single colour bar, and open any leg to get the
 part of the trip that belongs to it: the days and their planned places, the bookings that fall inside
-the range, and the accommodation stays that overlap it. A booking that crosses a boundary, like the
+the range, and the accommodation stays you sleep in during it. A booking that crosses a boundary, like the
 train that takes you from one leg to the next, deliberately appears in both legs. Bookings that are
 not attached to a day at all are listed separately instead of being silently dropped.
 
@@ -34,6 +38,12 @@ and the day tint keeps your hue and chroma while TREK clamps lightness into a ba
 against the current theme — all eight presets already sit inside that band, but an extreme custom
 colour will be shifted on the day header. Map lines and schedule banners use the closest of TREK's
 four semantic tones, because neither hook carries a colour channel of its own.
+
+A travel day shared by two legs shows both of them outside the tab too. TREK takes one tint per day,
+so on that day the header carries the leg you leave and the number badge the leg you arrive in (the
+badge is all a phone shows). The day plan gets a single banner, the second leg's "begins", which
+names the leg it comes from. On the map the travel day's stops are part of both lines, and only the
+leg you arrive in returns to that night's hotel.
 
 ## Screenshots
 

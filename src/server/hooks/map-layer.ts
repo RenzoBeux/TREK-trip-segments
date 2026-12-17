@@ -1,4 +1,4 @@
-import { buildDayIndex, resolveAll } from '../../shared/drift';
+import { buildDayIndex, handovers, legNights, resolveAll } from '../../shared/drift';
 import {
   MAP_CIRCLE_RADIUS_M,
   MAP_FEATURE_VERTEX_MAX,
@@ -55,8 +55,17 @@ export function buildNightStops(accommodations: readonly HostAccommodation[], id
  * evening, so inside a leg the line already leaves from the hotel each morning.
  * A stay that is also the day's last (or the next day's first) stop costs nothing,
  * because cleanPath collapses consecutive duplicates.
+ *
+ * `lastNight` stops short of a travel day the leg hands over on (#10): that day's
+ * stops are drawn in both legs' lines, but its night belongs to the next leg.
  */
-function legPoints(days: readonly HostDay[], start: number, end: number, nights: NightStops): Array<[unknown, unknown]> {
+function legPoints(
+  days: readonly HostDay[],
+  start: number,
+  end: number,
+  nights: NightStops,
+  lastNight: number,
+): Array<[unknown, unknown]> {
   const raw: Array<[unknown, unknown]> = [];
   for (let pos = start; pos <= end; pos++) {
     const day = days[pos - 1];
@@ -64,7 +73,7 @@ function legPoints(days: readonly HostDay[], start: number, end: number, nights:
     for (const assignment of day.assignments ?? []) {
       raw.push([assignment.place?.lat, assignment.place?.lng]);
     }
-    const stay = nights.get(pos);
+    const stay = pos <= lastNight ? nights.get(pos) : undefined;
     if (stay) raw.push(stay);
   }
   return raw;
@@ -84,10 +93,12 @@ export function buildFeatures(
   days: readonly HostDay[],
   nights: NightStops = new Map(),
 ): MapLayerFeature[] {
+  const handover = handovers(views);
   const live: Array<{ view: SegmentView; path: ReturnType<typeof cleanPath> }> = [];
   for (const view of views) {
     if (view.effStart === null || view.effEnd === null) continue;
-    live.push({ view, path: cleanPath(legPoints(days, view.effStart, view.effEnd, nights)) });
+    const lastNight = legNights(view, handover.get(view.id))?.[1] ?? 0;
+    live.push({ view, path: cleanPath(legPoints(days, view.effStart, view.effEnd, nights, lastNight)) });
   }
 
   const allowance = allocateBudget(

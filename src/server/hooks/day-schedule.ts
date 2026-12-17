@@ -1,6 +1,6 @@
-import { buildDayIndex, resolveAll } from '../../shared/drift';
+import { buildDayIndex, handovers, resolveAll } from '../../shared/drift';
 import { DAY_SCHEDULE_MAX_ITEMS } from '../../shared/limits';
-import { plural, safeLabel } from '../../shared/format';
+import { clip, plural, safeLabel } from '../../shared/format';
 import { listSegments } from '../repo';
 import { ensureSchema } from '../schema';
 import type { DayScheduleContribution, PluginContext } from '../../shared/host-types';
@@ -33,30 +33,40 @@ function liveSegments(views: readonly SegmentView[]): LiveSegment[] {
  * Deliberately no `minutes`: the day plan sums that field into the day's
  * route-time footer (PluginDaySchedule.tsx:59), so a leg banner claiming
  * duration would corrupt a number the user reads as travel time.
+ *
+ * A travel day shared by two legs (#10) gets one banner, the next leg's "begins"
+ * naming the leg it comes from. The leg being left gets no "ends" there: banners
+ * sit only at the start or the end of a day, and "Tokyo ends" below "Kyoto
+ * begins" would read backwards.
  */
 export function buildItems(views: readonly SegmentView[], idx: DayIndex): DayScheduleContribution[] {
   const live = liveSegments(views);
   const total = live.length;
   const items: DayScheduleContribution[] = [];
+  const handover = handovers(views);
 
   live.forEach(({ view, start }, i) => {
     if (items.length >= DAY_SCHEDULE_MAX_ITEMS) return;
     const dayId = idx.dayIdByPos[start - 1];
     if (dayId === undefined) return;
 
+    const from = handover.get(view.id)?.from;
+    const label = `${safeLabel(view.name, view.index)} begins - leg ${i + 1} of ${total}, ${plural(view.effLength, 'day', 'days')}`;
+
     items.push({
       id: `seg-${view.id}-start`,
       dayId,
       position: 'start',
       tone: view.tone,
-      label: `${safeLabel(view.name, view.index)} begins - leg ${i + 1} of ${total}, ${plural(view.effLength, 'day', 'days')}`,
+      label: from ? clip(`${label}, travel day from ${safeLabel(from.name, from.index)}`, 120) : label,
     });
   });
 
   live.forEach(({ view, start, end }) => {
     if (items.length >= DAY_SCHEDULE_MAX_ITEMS) return;
-    // A one-day leg already says everything in its start banner.
-    if (end === start) return;
+    // A one-day leg already says everything in its start banner, and the next
+    // leg's banner already marks a travel day.
+    if (end === start || handover.get(view.id)?.to) return;
     const dayId = idx.dayIdByPos[end - 1];
     if (dayId === undefined) return;
 

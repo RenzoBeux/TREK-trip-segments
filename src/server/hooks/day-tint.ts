@@ -1,6 +1,6 @@
-import { buildDayIndex, resolveAll } from '../../shared/drift';
+import { buildDayIndex, handovers, resolveAll } from '../../shared/drift';
 import { DAY_TINT_MAX } from '../../shared/limits';
-import { safeLabel } from '../../shared/format';
+import { clip, safeLabel } from '../../shared/format';
 import { listSegments } from '../repo';
 import { ensureSchema } from '../schema';
 import type { DayTintContribution, PluginContext } from '../../shared/host-types';
@@ -23,17 +23,28 @@ export function buildTints(
 ): DayTintContribution[] {
   if (mode === 'off') return [];
   const out: DayTintContribution[] = [];
+  const handover = handovers(views);
+  // The host takes the first tint per day; deciding it here keeps a travel day's
+  // combined tint from being shadowed by either leg's plain one.
+  const painted = new Set<number>();
 
   for (const view of views) {
     // An out_of_range leg owns no days, so it tints nothing.
     if (view.effStart === null || view.effEnd === null) continue;
 
     const label = safeLabel(view.name, view.index).slice(0, 60);
+    const next = handover.get(view.id)?.to ?? null;
 
     for (let pos = view.effStart; pos <= view.effEnd; pos++) {
       if (out.length >= DAY_TINT_MAX) return out;
       const dayId = idx.dayIdByPos[pos - 1];
-      if (dayId === undefined) continue;
+      if (dayId === undefined || painted.has(dayId)) continue;
+      painted.add(dayId);
+
+      if (next && pos === view.effEnd) {
+        out.push(travelTint(dayId, view, next, mode));
+        continue;
+      }
 
       // Build by OMITTING the regions this mode does not paint, never by passing
       // null or an empty string: the host's `named()` treats null as "unnamed" so
@@ -63,6 +74,19 @@ export function buildTints(
   }
 
   return out;
+}
+
+/**
+ * A travel day shared by two legs (#10). The host takes one tint per day, so the
+ * two colours split the regions: the header carries the leg being left, the badge
+ * (and the activity list, in full-day mode) the leg being reached. The badge is
+ * all a phone shows, and it should name where the traveller sleeps that night.
+ */
+function travelTint(dayId: number, from: SegmentView, to: SegmentView, mode: TintMode): DayTintContribution {
+  const label = clip(`${safeLabel(from.name, from.index)} → ${safeLabel(to.name, to.index)}`, 60);
+  if (mode === 'badge-only') return { dayId, badgeColor: to.color, label };
+  if (mode === 'full-day') return { dayId, headerColor: from.color, badgeColor: to.color, activityColor: to.color, label };
+  return { dayId, headerColor: from.color, badgeColor: to.color, label };
 }
 
 /**

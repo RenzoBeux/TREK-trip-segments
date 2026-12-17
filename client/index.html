@@ -926,6 +926,71 @@ html[data-fill] body.trek-ui {
     }
   });
 
+  // src/shared/drift.ts
+  function resolveSegment(row, dayCount, index, dateByPos) {
+    const start = Math.max(1, row.start_day);
+    if (dayCount === 0 || start > dayCount) {
+      return {
+        ...row,
+        index,
+        status: "out_of_range",
+        effStart: null,
+        effEnd: null,
+        effLength: 0,
+        startDate: null,
+        endDate: null
+      };
+    }
+    const effEnd = Math.min(row.end_day, dayCount);
+    return {
+      ...row,
+      index,
+      status: row.end_day > dayCount ? "clipped" : "ok",
+      effStart: start,
+      effEnd,
+      effLength: effEnd - start + 1,
+      startDate: dateByPos?.[start - 1] ?? null,
+      endDate: dateByPos?.[effEnd - 1] ?? null
+    };
+  }
+  function resolveAll(rows, idx) {
+    return [...rows].sort((a, b) => a.start_day - b.start_day || a.end_day - b.end_day || a.id - b.id).map((row, i) => resolveSegment(row, idx.count, i, idx.dateByPos));
+  }
+  function handovers(views) {
+    const out = /* @__PURE__ */ new Map();
+    for (const view of views) out.set(view.id, { from: null, to: null });
+    for (let i = 0; i + 1 < views.length; i++) {
+      const a = views[i];
+      const b = views[i + 1];
+      if (a.effStart === null || a.effEnd === null || b.effStart === null || b.effEnd === null) continue;
+      if (a.effEnd === b.effStart && a.effStart < b.effEnd) {
+        out.get(a.id).to = b;
+        out.get(b.id).from = a;
+      }
+    }
+    return out;
+  }
+  function uncoveredRanges(views, dayCount) {
+    const covered = [];
+    for (const v of views) {
+      if (v.effStart !== null && v.effEnd !== null) covered.push([v.effStart, v.effEnd]);
+    }
+    covered.sort((a, b) => a[0] - b[0]);
+    const out = [];
+    let cursor = 1;
+    for (const [lo, hi] of covered) {
+      if (lo > cursor) out.push([cursor, lo - 1]);
+      cursor = Math.max(cursor, hi + 1);
+    }
+    if (cursor <= dayCount) out.push([cursor, dayCount]);
+    return out;
+  }
+  var init_drift = __esm({
+    "src/shared/drift.ts"() {
+      "use strict";
+    }
+  });
+
   // src/shared/palette.ts
   function isHexColor(value) {
     return typeof value === "string" && HEX_PATTERN.test(value);
@@ -1030,6 +1095,15 @@ html[data-fill] body.trek-ui {
   function plural(n, one, many) {
     return `${n} ${n === 1 ? one : many}`;
   }
+  function clip(text, max) {
+    if (text.length <= max) return text;
+    let out = "";
+    for (const ch of text) {
+      if (out.length + ch.length > max - 1) break;
+      out += ch;
+    }
+    return `${out.trimEnd()}\u2026`;
+  }
   var MONTHS, MONTHS_LONG, WEEKDAYS, EN_DASH, MIDDLE_DOT;
   var init_format = __esm({
     "src/shared/format.ts"() {
@@ -1057,19 +1131,34 @@ html[data-fill] body.trek-ui {
 
   // client-src/views/calendar.ts
   function segmentByPosition(segments, dayCount) {
+    var _a;
     const owner = new Array(dayCount).fill(null);
     for (const view of segments) {
       if (view.effStart === null || view.effEnd === null) continue;
-      for (let pos = view.effStart; pos <= view.effEnd; pos++) owner[pos - 1] = view;
+      for (let pos = view.effStart; pos <= view.effEnd; pos++) owner[_a = pos - 1] ?? (owner[_a] = view);
     }
     return owner;
   }
+  function nextByPosition(segments, dayCount) {
+    const next = new Array(dayCount).fill(null);
+    const handover = handovers(segments);
+    for (const view of segments) {
+      const to = handover.get(view.id)?.to;
+      if (to && view.effEnd !== null && view.effEnd <= dayCount) next[view.effEnd - 1] = to;
+    }
+    return next;
+  }
   function buildMonths(data) {
     const owner = segmentByPosition(data.segments, data.dayCount);
+    const reached = nextByPosition(data.segments, data.dayCount);
     const byDate = /* @__PURE__ */ new Map();
     for (const day of data.days) {
       if (!day.date) continue;
-      byDate.set(day.date.slice(0, 10), { day, segment: owner[day.pos - 1] ?? null });
+      byDate.set(day.date.slice(0, 10), {
+        day,
+        segment: owner[day.pos - 1] ?? null,
+        next: reached[day.pos - 1] ?? null
+      });
     }
     if (byDate.size === 0) return [];
     const months = /* @__PURE__ */ new Map();
@@ -1080,7 +1169,9 @@ html[data-fill] body.trek-ui {
     }
     return [...months.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([key, { y, m }]) => {
       const cells = [];
-      for (let i = 0; i < mondayIndex(y, m, 1); i++) cells.push({ date: null, pos: null, segment: null, day: null });
+      for (let i = 0; i < mondayIndex(y, m, 1); i++) {
+        cells.push({ date: null, pos: null, segment: null, next: null, day: null });
+      }
       for (let date = 1; date <= daysInMonth(y, m); date++) {
         const iso = `${y}-${String(m).padStart(2, "0")}-${String(date).padStart(2, "0")}`;
         const hit = byDate.get(iso);
@@ -1088,6 +1179,7 @@ html[data-fill] body.trek-ui {
           date,
           pos: hit ? hit.day.pos : null,
           segment: hit ? hit.segment : null,
+          next: hit ? hit.next : null,
           day: hit ? hit.day : null
         });
       }
@@ -1101,27 +1193,29 @@ html[data-fill] body.trek-ui {
         el("span", { class: "seg-cal-date", text: String(cell.date) })
       ]);
     }
-    const { segment } = cell;
+    const { segment, next } = cell;
     const title = [
-      segment ? segment.name : "Not in any leg",
+      segment ? next ? `Travel day: ${segment.name} \u2192 ${next.name}` : segment.name : "Not in any leg",
       `Day ${cell.pos}`,
       shortDate(cell.day?.date ?? null),
       cell.day?.title,
       cell.day?.assignmentCount ? plural(cell.day.assignmentCount, "place", "places") : null
     ].filter(Boolean).join(" \xB7 ");
-    const selected = segment !== null && segment.id === selectedId;
+    const selected = segment !== null && (segment.id === selectedId || next?.id === selectedId);
     const dimmed = selectedId !== null && !selected;
+    const target = next && segment?.id === selectedId ? next : segment;
     const node = el(segment ? "button" : "div", {
       class: [
         "seg-cal-cell seg-cal-cell--in",
         segment ? "" : "seg-cal-cell--bare",
+        next ? "seg-cal-cell--travel" : "",
         selected ? "seg-cal-cell--sel" : "",
         dimmed ? "seg-cal-cell--dim" : ""
       ].filter(Boolean).join(" "),
       title,
       ...segment ? { attrs: { type: "button", "aria-label": title } } : {},
-      ...segment ? { style: { backgroundColor: colorFill(segment.color, 0.18), borderColor: segment.color } } : {},
-      ...segment ? { on: { click: () => onOpen(segment.id) } } : {}
+      ...segment ? { style: cellStyle(segment, next) } : {},
+      ...target ? { on: { click: () => onOpen(target.id) } } : {}
     }, [
       el("span", { class: "seg-cal-date", text: String(cell.date) }),
       el("span", { class: "seg-cal-pos", text: `D${cell.pos}` }),
@@ -1131,6 +1225,14 @@ html[data-fill] body.trek-ui {
       }) : null
     ]);
     return node;
+  }
+  function cellStyle(segment, next) {
+    if (!next) return { backgroundColor: colorFill(segment.color, 0.18), borderColor: segment.color };
+    return {
+      backgroundColor: "transparent",
+      backgroundImage: `linear-gradient(135deg, ${colorFill(segment.color, 0.18)} 50%, ${colorFill(next.color, 0.18)} 50%)`,
+      borderColor: `${segment.color} ${next.color} ${next.color} ${segment.color}`
+    };
   }
   function renderLegend(node, segments, selectedId, onOpen) {
     clear(node);
@@ -1152,11 +1254,15 @@ html[data-fill] body.trek-ui {
   }
   function renderOrdinalGrid(node, data, selectedId, onOpen) {
     const owner = segmentByPosition(data.segments, data.dayCount);
+    const reached = nextByPosition(data.segments, data.dayCount);
     const grid = el("div", { class: "seg-cal-grid" });
     for (let pos = 1; pos <= data.dayCount; pos++) {
-      const segment = owner[pos - 1] ?? null;
       grid.append(
-        cellNode({ date: pos, pos, segment, day: data.days[pos - 1] ?? null }, selectedId, onOpen)
+        cellNode(
+          { date: pos, pos, segment: owner[pos - 1] ?? null, next: reached[pos - 1] ?? null, day: data.days[pos - 1] ?? null },
+          selectedId,
+          onOpen
+        )
       );
     }
     node.append(
@@ -1190,6 +1296,7 @@ html[data-fill] body.trek-ui {
     "client-src/views/calendar.ts"() {
       "use strict";
       init_dom();
+      init_drift();
       init_palette();
       init_format();
     }
@@ -1220,10 +1327,17 @@ html[data-fill] body.trek-ui {
   function rangesOverlap(aLo, aHi, bLo, bHi) {
     return aLo <= bHi && aHi >= bLo;
   }
+  function sharesTravelDay(aLo, aHi, bLo, bHi) {
+    return aHi === bLo && aLo < bHi || bHi === aLo && bLo < aHi;
+  }
   function findOverlap(input, existing, editingId) {
-    for (const row of existing) {
-      if (editingId !== void 0 && row.id === editingId) continue;
-      if (rangesOverlap(input.start_day, input.end_day, row.start_day, row.end_day)) return row;
+    const others = editingId === void 0 ? existing : existing.filter((row) => row.id !== editingId);
+    for (const row of others) {
+      if (!rangesOverlap(input.start_day, input.end_day, row.start_day, row.end_day)) continue;
+      if (!sharesTravelDay(input.start_day, input.end_day, row.start_day, row.end_day)) return row;
+      const day = Math.max(input.start_day, row.start_day);
+      const holders = others.filter((r) => r.start_day <= day && r.end_day >= day).length;
+      if (holders >= MAX_LEGS_PER_DAY) return row;
     }
     return null;
   }
@@ -1248,11 +1362,13 @@ html[data-fill] body.trek-ui {
     }
     return issues;
   }
+  var MAX_LEGS_PER_DAY;
   var init_validate = __esm({
     "src/shared/validate.ts"() {
       "use strict";
       init_palette();
       init_limits();
+      MAX_LEGS_PER_DAY = 2;
     }
   });
 
@@ -1405,7 +1521,7 @@ html[data-fill] body.trek-ui {
         color_invalid: "Pick a valid colour.",
         range_invalid: "The last day has to be on or after the first day.",
         range_out_of_bounds: "That is past the last day of the trip.",
-        overlap: "Those days already belong to another leg.",
+        overlap: "Those days already belong to another leg. Legs can share only a travel day: the last day of one and the first of the next.",
         limit_reached: `A trip can have at most ${MAX_SEGMENTS_PER_TRIP} legs.`
       };
       KEY_ATTR = "editorKey";
@@ -1434,6 +1550,8 @@ html[data-fill] body.trek-ui {
       el("span", { class: "seg-day-caret", text: isOpen ? "\u2212" : "+" }),
       el("span", { class: "seg-day-label", text: `Day ${day.pos}` }),
       el("span", { class: "trek-faint", text: [shortDate(day.date), day.title].filter(Boolean).join(" \xB7 ") }),
+      // Explains why this day also shows up in the neighbouring leg (#10).
+      day.travel ? chip(clip(`travel day \xB7 ${day.travel.from} \u2192 ${day.travel.to}`, 60)) : null,
       el("span", { class: "trek-faint seg-day-count", text: summary.join(", ") || "nothing planned" })
     ]);
     const row = el("div", { class: "seg-day" }, [heading]);
@@ -1685,14 +1803,18 @@ html[data-fill] body.trek-ui {
   // client-src/views/strip.ts
   function stripGeometry(views, dayCount) {
     if (dayCount <= 0) return [];
+    const handover = handovers(views);
     const bars = [];
     for (const view of views) {
       if (view.effStart === null || view.effEnd === null) continue;
+      const { from, to } = handover.get(view.id) ?? { from: null, to: null };
+      const lo = view.effStart - 1 + (from ? 0.5 : 0);
+      const hi = view.effEnd - (to ? 0.5 : 0);
       bars.push({
         id: view.id,
         hex: view.color,
-        leftPct: (view.effStart - 1) / dayCount * 100,
-        widthPct: view.effLength / dayCount * 100,
+        leftPct: lo / dayCount * 100,
+        widthPct: (hi - lo) / dayCount * 100,
         label: `${view.name} - ${segmentRangeLabel(view.effStart, view.effEnd, view.startDate, view.endDate)}`,
         faded: view.status === "clipped"
       });
@@ -1741,6 +1863,7 @@ html[data-fill] body.trek-ui {
     "client-src/views/strip.ts"() {
       "use strict";
       init_dom();
+      init_drift();
       init_format();
     }
   });
@@ -1859,57 +1982,6 @@ html[data-fill] body.trek-ui {
       init_format();
       regions = null;
       actions = null;
-    }
-  });
-
-  // src/shared/drift.ts
-  function resolveSegment(row, dayCount, index, dateByPos) {
-    const start = Math.max(1, row.start_day);
-    if (dayCount === 0 || start > dayCount) {
-      return {
-        ...row,
-        index,
-        status: "out_of_range",
-        effStart: null,
-        effEnd: null,
-        effLength: 0,
-        startDate: null,
-        endDate: null
-      };
-    }
-    const effEnd = Math.min(row.end_day, dayCount);
-    return {
-      ...row,
-      index,
-      status: row.end_day > dayCount ? "clipped" : "ok",
-      effStart: start,
-      effEnd,
-      effLength: effEnd - start + 1,
-      startDate: dateByPos?.[start - 1] ?? null,
-      endDate: dateByPos?.[effEnd - 1] ?? null
-    };
-  }
-  function resolveAll(rows, idx) {
-    return [...rows].sort((a, b) => a.start_day - b.start_day || a.id - b.id).map((row, i) => resolveSegment(row, idx.count, i, idx.dateByPos));
-  }
-  function uncoveredRanges(views, dayCount) {
-    const covered = [];
-    for (const v of views) {
-      if (v.effStart !== null && v.effEnd !== null) covered.push([v.effStart, v.effEnd]);
-    }
-    covered.sort((a, b) => a[0] - b[0]);
-    const out = [];
-    let cursor = 1;
-    for (const [lo, hi] of covered) {
-      if (lo > cursor) out.push([cursor, lo - 1]);
-      cursor = Math.max(cursor, hi + 1);
-    }
-    if (cursor <= dayCount) out.push([cursor, dayCount]);
-    return out;
-  }
-  var init_drift = __esm({
-    "src/shared/drift.ts"() {
-      "use strict";
     }
   });
 

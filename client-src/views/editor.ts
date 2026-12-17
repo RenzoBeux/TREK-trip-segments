@@ -21,7 +21,7 @@ const ISSUE_TEXT: Record<IssueCode, string> = {
   color_invalid: 'Pick a valid colour.',
   range_invalid: 'The last day has to be on or after the first day.',
   range_out_of_bounds: 'That is past the last day of the trip.',
-  overlap: 'Those days already belong to another leg.',
+  overlap: 'Those days already belong to another leg. Legs can share only a travel day: the last day of one and the first of the next.',
   limit_reached: `A trip can have at most ${MAX_SEGMENTS_PER_TRIP} legs.`,
 };
 

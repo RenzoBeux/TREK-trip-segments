@@ -1,4 +1,4 @@
-import { buildDayIndex, coveredDayCount, resolveAll, uncoveredRanges } from '../../shared/drift';
+import { buildDayIndex, coveredDayCount, handovers, resolveAll, uncoveredRanges } from '../../shared/drift';
 import { countsForSegment } from '../../shared/filter';
 import { PDF_MAX_ROWS } from '../../shared/limits';
 import { dateRangeLabel, dayRangeLabel, plural, rangesToText, safeLabel } from '../../shared/format';
@@ -81,7 +81,10 @@ export async function getSections(tripId: number, ctx: PluginContext): Promise<P
 
     const idx = buildDayIndex(days);
     const views = resolveAll(rows, idx);
-    const counts = new Map(views.map((v) => [v.id, countsForSegment(v, days, reservations, accommodations, idx)]));
+    const handover = handovers(views);
+    const counts = new Map(
+      views.map((v) => [v.id, countsForSegment(v, days, reservations, accommodations, idx, handover.get(v.id))]),
+    );
 
     return buildSections(views, idx.count, counts);
   } catch (err) {
