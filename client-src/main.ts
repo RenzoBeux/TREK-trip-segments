@@ -11,6 +11,7 @@ import {
   setState,
   subscribe,
 } from './store';
+import { language, t } from './i18n';
 import { mountShell, renderShell } from './views/shell';
 import { resetDetailExpansion } from './views/detail';
 import { resolveAll, uncoveredRanges } from '../src/shared/drift';
@@ -68,9 +69,9 @@ const actions: ShellActions = {
 
   async onDelete(view) {
     const confirmed = await confirmDanger({
-      title: 'Delete this leg?',
-      message: `"${view.name}" will be removed. The days, bookings and stays inside it are not affected.`,
-      confirmLabel: 'Delete',
+      title: t('deleteTitle'),
+      message: t('deleteMessage', { name: view.name }),
+      confirmLabel: t('delete'),
     });
     if (!confirmed) return;
 
@@ -83,7 +84,7 @@ const actions: ShellActions = {
           ? { overview: withRows(current.overview, current.overview.segments.filter((s) => s.id !== view.id)) }
           : {},
       call: () => api(`/segments?tripId=${tripId}&id=${view.id}`, { method: 'DELETE' }),
-      successMessage: 'Leg deleted.',
+      successMessage: t('legDeleted'),
     });
 
     reconcileExpanded();
@@ -140,7 +141,7 @@ const actions: ShellActions = {
         editing
           ? api('/segments', { method: 'PUT', body: { tripId, id, ...input } })
           : api('/segments', { method: 'POST', body: { tripId, ...input } }),
-      successMessage: editing ? 'Leg updated.' : 'Leg added.',
+      successMessage: editing ? t('legUpdated') : t('legAdded'),
     });
 
     if (!ok) setState({ editor: { mode: editing ? 'edit' : 'create', ...(id !== undefined ? { id } : {}), draft: input, issues: [] } });
@@ -176,6 +177,15 @@ function boot(): void {
   });
   renderShell(getState());
   requestAnimationFrame(reportHeight);
+
+  // Switching language in TREK sends a new context for the same trip, which
+  // onTrip ignores, so repaint for it here.
+  let painted = language();
+  bridge.onContext(() => {
+    if (language() === painted) return;
+    painted = language();
+    setState({});
+  });
 
   onTrip((tripId) => {
     if (getState().tripId === tripId) return;

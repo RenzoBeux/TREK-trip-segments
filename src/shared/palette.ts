@@ -10,7 +10,12 @@ export interface Swatch {
   label: string;
 }
 
-export const PALETTE: readonly Swatch[] = [
+/**
+ * `as const` keeps each label as its exact text instead of any string. The editor
+ * shows a label through the translation `color.<label>`, so the typecheck can tell
+ * when a new colour has no text in client-src/i18n/en.ts.
+ */
+export const PALETTE = [
   { hex: '#4F46E5', label: 'Indigo' },
   { hex: '#10B981', label: 'Emerald' },
   { hex: '#F59E0B', label: 'Amber' },
@@ -19,7 +24,7 @@ export const PALETTE: readonly Swatch[] = [
   { hex: '#8B5CF6', label: 'Violet' },
   { hex: '#14B8A6', label: 'Teal' },
   { hex: '#EC4899', label: 'Pink' },
-];
+] as const satisfies readonly Swatch[];
 
 const HEX_PATTERN = /^#[0-9a-fA-F]{6}$/;
 

@@ -1,29 +1,10 @@
 import { button, clear, el } from '../dom';
 import { PALETTE, normalizeHexColor } from '../../src/shared/palette';
-import { MAX_SEGMENTS_PER_TRIP, NAME_MAX } from '../../src/shared/limits';
-import { shortDate } from '../../src/shared/format';
+import { NAME_MAX } from '../../src/shared/limits';
+import { issueText, shortDate, t } from '../i18n';
 import { validateSegmentInput } from '../../src/shared/validate';
-import type { IssueCode } from '../../src/shared/validate';
 import type { OverviewDay, OverviewPayload, SegmentInput } from '../../src/shared/types';
 import type { EditorState } from '../store';
-
-/**
- * The complete error vocabulary, written for a human.
- *
- * These messages exist client-side because they CANNOT come from the server:
- * the iframe bridge forwards only the HTTP status code and discards the response
- * body (PluginFrame.tsx:368). So the shared validator runs here, before the
- * request, and the server repeats it purely as a backstop.
- */
-const ISSUE_TEXT: Record<IssueCode, string> = {
-  name_required: 'Give this leg a name.',
-  name_too_long: `Keep the name under ${NAME_MAX} characters.`,
-  color_invalid: 'Pick a valid colour.',
-  range_invalid: 'The last day has to be on or after the first day.',
-  range_out_of_bounds: 'That is past the last day of the trip.',
-  overlap: 'Those days already belong to another leg. Legs can share only a travel day: the last day of one and the first of the next.',
-  limit_reached: `A trip can have at most ${MAX_SEGMENTS_PER_TRIP} legs.`,
-};
 
 export interface EditorActions {
   onSave: (input: SegmentInput, id?: number) => void;
@@ -31,7 +12,7 @@ export interface EditorActions {
 }
 
 function dayLabel(day: OverviewDay): string {
-  const parts = [`Day ${day.pos}`];
+  const parts = [t('day', { day: day.pos })];
   const date = shortDate(day.date);
   if (date) parts.push(date);
   if (day.title) parts.push(day.title);
@@ -91,7 +72,7 @@ export function renderEditor(
 
   const nameInput = el('input', {
     class: 'trek-input',
-    attrs: { type: 'text', maxlength: String(NAME_MAX), placeholder: 'Tokyo' },
+    attrs: { type: 'text', maxlength: String(NAME_MAX), placeholder: t('namePlaceholder') },
   });
   nameInput.value = editor.draft.name;
 
@@ -102,8 +83,8 @@ export function renderEditor(
   const swatchButtons = PALETTE.map((swatch) => {
     const node = el('button', {
       class: `seg-swatch${swatch.hex === color ? ' seg-swatch--on' : ''}`,
-      title: swatch.label,
-      attrs: { type: 'button', 'aria-label': swatch.label, 'aria-pressed': String(swatch.hex === color) },
+      title: t(`color.${swatch.label}`),
+      attrs: { type: 'button', 'aria-label': t(`color.${swatch.label}`), 'aria-pressed': String(swatch.hex === color) },
       style: { backgroundColor: swatch.hex },
       on: {
         click: () => {
@@ -117,7 +98,7 @@ export function renderEditor(
 
   const customInput = el('input', {
     class: 'seg-color-picker',
-    attrs: { type: 'color', 'aria-label': 'Custom colour', title: 'Choose a custom colour' },
+    attrs: { type: 'color', 'aria-label': t('customColor'), title: t('chooseCustomColor') },
   });
   customInput.value = color;
   const colorValue = el('span', { class: 'trek-faint seg-color-value', text: color });
@@ -139,7 +120,7 @@ export function renderEditor(
   customInput.addEventListener('input', () => selectColor(customInput.value));
 
   const issuesNode = el('p', { class: 'seg-issues' });
-  const saveButton = button(isCreate ? 'Add leg' : 'Save', {
+  const saveButton = button(isCreate ? t('addLeg') : t('save'), {
     variant: 'primary',
     onClick: () => actions.onSave(read(), editingId),
   });
@@ -168,7 +149,10 @@ export function renderEditor(
       ...(editingId !== undefined ? { editingId } : {}),
     });
 
-    issuesNode.textContent = issues.map((code) => ISSUE_TEXT[code]).join(' ');
+    // These texts have to come from the client: the iframe bridge forwards only
+    // the HTTP status and discards the response body (PluginFrame.tsx:368). The
+    // server repeats the same validation purely as a backstop.
+    issuesNode.textContent = issues.map((code) => issueText(code)).join(' ');
     issuesNode.classList.toggle('seg-issues--on', issues.length > 0);
     saveButton.disabled = issues.length > 0;
   }
@@ -179,29 +163,29 @@ export function renderEditor(
 
   node.append(
     el('div', { class: 'trek-glass trek-stack seg-editor trek-modal-enter' }, [
-      el('div', { class: 'trek-title', text: isCreate ? 'New leg' : 'Edit leg' }),
+      el('div', { class: 'trek-title', text: isCreate ? t('newLeg') : t('editLeg') }),
 
-      el('label', { class: 'trek-label', text: 'Name' }),
+      el('label', { class: 'trek-label', text: t('name') }),
       nameInput,
 
-      el('label', { class: 'trek-label', text: 'Colour' }),
+      el('label', { class: 'trek-label', text: t('color') }),
       swatches,
       el('div', { class: 'seg-custom-color' }, [
         customInput,
-        el('span', { text: 'Custom' }),
+        el('span', { text: t('custom') }),
         colorValue,
       ]),
 
       el('div', { class: 'seg-range' }, [
-        el('div', { class: 'seg-range-field' }, [el('label', { class: 'trek-label', text: 'First day' }), startSelect]),
-        el('div', { class: 'seg-range-field' }, [el('label', { class: 'trek-label', text: 'Last day' }), endSelect]),
+        el('div', { class: 'seg-range-field' }, [el('label', { class: 'trek-label', text: t('firstDay') }), startSelect]),
+        el('div', { class: 'seg-range-field' }, [el('label', { class: 'trek-label', text: t('lastDay') }), endSelect]),
       ]),
 
       issuesNode,
 
       el('div', { class: 'trek-cluster' }, [
         saveButton,
-        button('Cancel', { variant: 'ghost', onClick: actions.onCancel }),
+        button(t('cancel'), { variant: 'ghost', onClick: actions.onCancel }),
       ]),
     ]),
   );

@@ -1,18 +1,6 @@
 import type { DayRange } from './types';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const MONTHS_LONG = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December',
-];
-
-/** Monday-first weekday initials, matching the calendar grid. */
-export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-
-/** `April 2026`. */
-export function monthLabel(year: number, month1: number): string {
-  return `${MONTHS_LONG[month1 - 1] ?? ''} ${year}`;
-}
 
 /**
  * Weekday index with MONDAY as 0.
@@ -39,7 +27,6 @@ export function dateParts(iso: string | null | undefined): { y: number; m: numbe
 }
 
 const EN_DASH = '–';
-const MIDDLE_DOT = '·';
 
 /**
  * `2026-04-12` -> `Apr 12`. Parsed by string rather than through `new Date()`:
@@ -67,12 +54,6 @@ export function dateRangeLabel(from: string | null, to: string | null): string |
   if (!a) return b;
   if (!b || a === b) return a;
   return `${a} ${EN_DASH} ${b}`;
-}
-
-/** `Day 3–7 · Apr 12 – Apr 16`, collapsing gracefully when dates are missing. */
-export function segmentRangeLabel(from: number, to: number, fromDate: string | null, toDate: string | null): string {
-  const dates = dateRangeLabel(fromDate, toDate);
-  return dates ? `${dayRangeLabel(from, to)} ${MIDDLE_DOT} ${dates}` : dayRangeLabel(from, to);
 }
 
 /** `12–14, 60, 71–90` — run-length text for a set of day ranges. */

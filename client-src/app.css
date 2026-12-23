@@ -863,6 +863,21 @@ html[data-fill] body.trek-ui {
   box-shadow: none;
 }
 
+/* On a phone the card's three buttons get a row of their own, below the leg's
+   name and dates. Side by side, the buttons take the width they need and the text
+   gets the rest. On a 375px screen that was 76px in English, with the dates on three
+   lines, and only 16px in German, where "Bearbeiten" and "Löschen" are longer than
+   "Edit" and "Delete" and the dates broke after nearly every word. Shorter German
+   words would only move the problem to the next language. Wider surfaces have room
+   for both and keep the single row. */
+[data-form-factor='phone'] .seg-card-top {
+  flex-wrap: wrap;
+}
+
+[data-form-factor='phone'] .seg-card-main {
+  flex-basis: 100%;
+}
+
 /* .seg-card--open says "this is the expanded one" with a shadow and nothing
    else, and the kit's `[data-form-factor="phone"] .trek-card` (0,2,0) outranks
    it (0,1,0) to set box-shadow: none. Without a replacement the open card is
