@@ -1,6 +1,6 @@
 import { el, clear } from '../dom';
 import { handovers } from '../../src/shared/drift';
-import { segmentRangeLabel } from '../../src/shared/format';
+import { segmentRangeLabel } from '../i18n';
 import type { SegmentView } from '../../src/shared/types';
 
 export interface StripBar {

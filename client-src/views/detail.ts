@@ -1,7 +1,8 @@
 import { button, chip, clear, el, muted } from '../dom';
 import { shouldBlurCodes } from '../bridge';
 import { toneChipClass } from '../../src/shared/palette';
-import { clip, dayRangeLabel, plural, segmentRangeLabel, shortDate } from '../../src/shared/format';
+import { clip } from '../../src/shared/format';
+import { bookingTypeLabel, dayRangeLabel, segmentRangeLabel, shortDate, t } from '../i18n';
 import type { DetailBooking, DetailDay, DetailPayload, DetailStay, SegmentView } from '../../src/shared/types';
 
 /**
@@ -18,8 +19,8 @@ function dayRow(day: DetailDay): HTMLElement {
   const isOpen = expanded.has(day.id);
 
   const summary: string[] = [];
-  if (day.places.length > 0) summary.push(plural(day.places.length, 'place', 'places'));
-  if (day.notes.length > 0) summary.push(plural(day.notes.length, 'note', 'notes'));
+  if (day.places.length > 0) summary.push(t('places', { count: day.places.length }));
+  if (day.notes.length > 0) summary.push(t('notes', { count: day.notes.length }));
 
   const heading = el('button', {
     class: 'seg-day-head',
@@ -35,11 +36,11 @@ function dayRow(day: DetailDay): HTMLElement {
     },
   }, [
     el('span', { class: 'seg-day-caret', text: isOpen ? '−' : '+' }),
-    el('span', { class: 'seg-day-label', text: `Day ${day.pos}` }),
+    el('span', { class: 'seg-day-label', text: t('day', { day: day.pos }) }),
     el('span', { class: 'trek-faint', text: [shortDate(day.date), day.title].filter(Boolean).join(' · ') }),
     // Explains why this day also shows up in the neighbouring leg (#10).
-    day.travel ? chip(clip(`travel day · ${day.travel.from} → ${day.travel.to}`, 60)) : null,
-    el('span', { class: 'trek-faint seg-day-count', text: summary.join(', ') || 'nothing planned' }),
+    day.travel ? chip(clip(t('travelDayChip', { from: day.travel.from, to: day.travel.to }), 60)) : null,
+    el('span', { class: 'trek-faint seg-day-count', text: summary.join(', ') || t('nothingPlanned') }),
   ]);
 
   const row = el('div', { class: 'seg-day' }, [heading]);
@@ -50,7 +51,7 @@ function dayRow(day: DetailDay): HTMLElement {
     contents.append(
       el('div', { class: 'seg-place' }, [
         el('span', { class: 'trek-faint seg-place-time', text: place.time ?? '' }),
-        el('span', { class: 'seg-place-name', text: place.name ?? 'Unnamed place' }),
+        el('span', { class: 'seg-place-name', text: place.name ?? t('unnamedPlace') }),
         place.categoryName ? chip(place.categoryName) : null,
       ]),
     );
@@ -63,7 +64,7 @@ function dayRow(day: DetailDay): HTMLElement {
       ]),
     );
   }
-  if (day.places.length === 0 && day.notes.length === 0) contents.append(muted('Nothing planned for this day.'));
+  if (day.places.length === 0 && day.notes.length === 0) contents.append(muted(t('nothingPlannedForDay')));
 
   row.append(contents);
   return row;
@@ -85,8 +86,8 @@ function codeEl(code: string | null | undefined): HTMLElement | null {
   const node = el('button', {
     class: 'trek-faint seg-code',
     text: code,
-    title: 'Reveal booking code',
-    attrs: { type: 'button', 'aria-label': `Reveal booking code ${code}` },
+    title: t('revealCode'),
+    attrs: { type: 'button', 'aria-label': t('revealCodeLabel', { code }) },
     on: {
       click: (ev) => {
         (ev.currentTarget as HTMLElement).classList.toggle('seg-code--on');
@@ -98,8 +99,7 @@ function codeEl(code: string | null | undefined): HTMLElement | null {
 
 function bookingRow(booking: DetailBooking): HTMLElement {
   const when = booking.time ? shortDate(booking.time.slice(0, 10)) : null;
-  const days =
-    booking.fromPos === booking.toPos ? `Day ${booking.fromPos}` : dayRangeLabel(booking.fromPos, booking.toPos);
+  const days = dayRangeLabel(booking.fromPos, booking.toPos);
 
   return el('div', { class: 'trek-row seg-row' }, [
     el('div', { class: 'seg-row-main' }, [
@@ -111,11 +111,11 @@ function bookingRow(booking: DetailBooking): HTMLElement {
       ]),
     ]),
     el('div', { class: 'trek-cluster' }, [
-      booking.type ? chip(booking.type) : null,
-      booking.status === 'confirmed' ? chip('confirmed', toneChipClass('success')) : null,
-      booking.status === 'pending' ? chip('pending', toneChipClass('warn')) : null,
+      booking.type ? chip(bookingTypeLabel(booking.type)) : null,
+      booking.status === 'confirmed' ? chip(t('confirmed'), toneChipClass('success')) : null,
+      booking.status === 'pending' ? chip(t('pending'), toneChipClass('warn')) : null,
       // Explains why the same booking shows up under two legs.
-      booking.spansLegs ? chip('also in another leg') : null,
+      booking.spansLegs ? chip(t('inAnotherLeg')) : null,
     ]),
   ]);
 }
@@ -123,16 +123,16 @@ function bookingRow(booking: DetailBooking): HTMLElement {
 function stayRow(stay: DetailStay): HTMLElement {
   const detail = [
     dayRangeLabel(stay.fromPos, stay.toPos),
-    plural(stay.nights, 'night', 'nights'),
-    stay.checkIn ? `in ${stay.checkIn}` : null,
-    stay.checkOut ? `out ${stay.checkOut}` : null,
+    t('nights', { count: stay.nights }),
+    stay.checkIn ? t('checkIn', { time: stay.checkIn }) : null,
+    stay.checkOut ? t('checkOut', { time: stay.checkOut }) : null,
   ]
     .filter(Boolean)
     .join(' · ');
 
   return el('div', { class: 'trek-row seg-row' }, [
     el('div', { class: 'seg-row-main' }, [
-      el('span', { class: 'seg-row-title', text: stay.placeName ?? 'Stay' }),
+      el('span', { class: 'seg-row-title', text: stay.placeName ?? t('unnamedStay') }),
       el('div', { class: 'seg-row-meta' }, [
         el('span', { class: 'trek-faint', text: detail }),
         stay.confirmation ? el('span', { class: 'trek-faint', text: '·' }) : null,
@@ -168,7 +168,7 @@ export function renderDetailPanel(
 
   const range =
     segment.effStart === null || segment.effEnd === null
-      ? 'This leg is outside the trip.'
+      ? t('legOutsideTrip')
       : segmentRangeLabel(segment.effStart, segment.effEnd, segment.startDate, segment.endDate);
 
   node.append(
@@ -179,19 +179,19 @@ export function renderDetailPanel(
         el('span', { class: 'trek-faint', text: range }),
       ]),
       // A real button, not a ghost link: this is the only way to collapse.
-      button('Close', { variant: 'secondary', onClick: onClose, title: 'Collapse this leg' }),
+      button(t('close'), { variant: 'secondary', onClick: onClose, title: t('collapseLeg') }),
     ]),
   );
 
   if (!data) {
-    node.append(muted('Loading this leg...'));
+    node.append(muted(t('loadingLeg')));
     return;
   }
 
   node.append(
-    section('Schedule', data.days.length, data.days.map(dayRow), 'No days in this leg.'),
-    section('Bookings', data.bookings.length, data.bookings.map(bookingRow), 'No bookings fall inside these days.'),
-    section('Stays', data.stays.length, data.stays.map(stayRow), 'No stays overlap these days.'),
+    section(t('scheduleHeading'), data.days.length, data.days.map(dayRow), t('scheduleEmpty')),
+    section(t('bookingsHeading'), data.bookings.length, data.bookings.map(bookingRow), t('bookingsEmpty')),
+    section(t('staysHeading'), data.stays.length, data.stays.map(stayRow), t('staysEmpty')),
   );
 }
 

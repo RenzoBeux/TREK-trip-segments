@@ -5,7 +5,7 @@ import { renderOverview } from './overview';
 import { renderDetailPanel } from './detail';
 import { renderStrip } from './strip';
 import { MAX_SEGMENTS_PER_TRIP } from '../../src/shared/limits';
-import { plural } from '../../src/shared/format';
+import { issueText, t } from '../i18n';
 import type { AppState, ViewMode } from '../store';
 import type { OverviewPayload, SegmentInput, SegmentView } from '../../src/shared/types';
 
@@ -94,30 +94,30 @@ function viewToggle(current: ViewMode, onSet: (v: ViewMode) => void): HTMLElemen
       on: { click: () => onSet(mode) },
     });
 
-  return el('div', { class: 'seg-toggle' }, [tab('calendar', 'Calendar'), tab('list', 'List')]);
+  return el('div', { class: 'seg-toggle' }, [tab('calendar', t('calendar')), tab('list', t('list'))]);
 }
 
 function renderHeader(node: HTMLElement, data: OverviewPayload, state: AppState, act: ShellActions): void {
   clear(node);
 
-  const facts = [plural(data.segments.length, 'leg', 'legs'), plural(data.dayCount, 'day', 'days')];
+  const facts = [t('legs', { count: data.segments.length }), t('days', { count: data.dayCount })];
   const uncoveredDays = data.uncovered.reduce((sum, [lo, hi]) => sum + (hi - lo + 1), 0);
-  if (uncoveredDays > 0) facts.push(`${uncoveredDays} not in a leg`);
+  if (uncoveredDays > 0) facts.push(t('daysNotInLeg', { count: uncoveredDays }));
 
   const atLimit = data.segments.length >= MAX_SEGMENTS_PER_TRIP;
 
   node.append(
     el('div', { class: 'seg-header-facts' }, [
-      el('span', { class: 'trek-title', text: data.trip.title ?? 'This trip' }),
+      el('span', { class: 'trek-title', text: data.trip.title ?? t('thisTrip') }),
       el('span', { class: 'trek-faint', text: facts.join(' · ') }),
     ]),
     el('div', { class: 'trek-cluster seg-header-actions' }, [
       viewToggle(state.view, act.onSetView),
-      button('Add leg', {
+      button(t('addLeg'), {
         variant: 'primary',
         onClick: act.onCreate,
         disabled: atLimit || data.dayCount === 0,
-        ...(atLimit ? { title: `A trip can have at most ${MAX_SEGMENTS_PER_TRIP} legs.` } : {}),
+        ...(atLimit ? { title: issueText('limit_reached') } : {}),
       }),
     ]),
   );
@@ -135,14 +135,14 @@ export function renderShell(state: AppState): void {
 
   if (state.loading && !state.overview) {
     for (const region of [strip, header, legend, editor, body, panel]) clear(region);
-    body.append(muted('Loading legs...'));
+    body.append(muted(t('loadingLegs')));
     return;
   }
 
   const data = state.overview;
   if (!data) {
     for (const region of [strip, header, legend, editor, body, panel]) clear(region);
-    body.append(muted('No trip data available.'));
+    body.append(muted(t('noTripData')));
     return;
   }
 

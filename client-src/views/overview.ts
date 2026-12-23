@@ -1,7 +1,8 @@
 import { button, chip, clear, el, muted, toneDot } from '../dom';
 import { renderDetailPanel } from './detail';
 import { toneChipClass } from '../../src/shared/palette';
-import { plural, rangesToText, segmentRangeLabel } from '../../src/shared/format';
+import { rangesToText } from '../../src/shared/format';
+import { listLabel, segmentRangeLabel, t } from '../i18n';
 import type { DetailPayload, OverviewPayload, SegmentView } from '../../src/shared/types';
 
 export interface OverviewActions {
@@ -20,8 +21,8 @@ export interface ExpandedState {
 
 /** The chip that explains why a leg is not showing what the user expects. */
 function statusChip(view: SegmentView): HTMLElement | null {
-  if (view.status === 'clipped') return chip('shortened', toneChipClass('warn'));
-  if (view.status === 'out_of_range') return chip('outside the trip', toneChipClass('danger'));
+  if (view.status === 'clipped') return chip(t('shortened'), toneChipClass('warn'));
+  if (view.status === 'out_of_range') return chip(t('outsideTrip'), toneChipClass('danger'));
   return null;
 }
 
@@ -33,9 +34,9 @@ function countsLine(view: SegmentView): HTMLElement | null {
   return el('div', {
     class: 'trek-faint seg-card-counts',
     text: [
-      plural(c.places, 'place', 'places'),
-      plural(c.bookings, 'booking', 'bookings'),
-      plural(c.stays, 'stay', 'stays'),
+      t('places', { count: c.places }),
+      t('bookings', { count: c.bookings }),
+      t('stays', { count: c.stays }),
     ].join(' · '),
   });
 }
@@ -44,7 +45,7 @@ function segmentCard(view: SegmentView, expanded: ExpandedState, actions: Overvi
   const isOpen = expanded.id === view.id;
   const range =
     view.effStart === null || view.effEnd === null
-      ? `Days ${view.start_day}-${view.end_day}, no longer in this trip`
+      ? t('daysGone', { from: view.start_day, to: view.end_day })
       : segmentRangeLabel(view.effStart, view.effEnd, view.startDate, view.endDate);
 
   const card = el(
@@ -74,14 +75,14 @@ function segmentCard(view: SegmentView, expanded: ExpandedState, actions: Overvi
         el('div', { class: 'trek-cluster seg-card-actions' }, [
           view.status === 'out_of_range'
             ? null
-            : button(isOpen ? 'Hide' : 'Details', {
+            : button(isOpen ? t('hide') : t('details'), {
                 // Secondary, not ghost: this is the card's primary action and a
                 // ghost button reads as plain text.
                 variant: 'secondary',
                 onClick: () => actions.onToggle(view),
               }),
-          button('Edit', { variant: 'ghost', onClick: () => actions.onEdit(view) }),
-          button('Delete', { variant: 'ghost', onClick: () => actions.onDelete(view) }),
+          button(t('edit'), { variant: 'ghost', onClick: () => actions.onEdit(view) }),
+          button(t('delete'), { variant: 'ghost', onClick: () => actions.onDelete(view) }),
         ]),
       ]),
     ],
@@ -109,7 +110,7 @@ function hints(data: OverviewPayload): HTMLElement[] {
     out.push(
       el('p', {
         class: 'trek-muted seg-hint',
-        text: `${plural(days, 'day is', 'days are')} not in any leg: ${rangesToText(data.uncovered)}.`,
+        text: t('uncovered', { count: days, ranges: rangesToText(data.uncovered) }),
       }),
     );
   }
@@ -117,16 +118,13 @@ function hints(data: OverviewPayload): HTMLElement[] {
   const { bookings, stays } = data.unassigned;
   if (bookings > 0 || stays > 0) {
     const parts: string[] = [];
-    if (bookings > 0) parts.push(plural(bookings, 'booking', 'bookings'));
-    if (stays > 0) parts.push(plural(stays, 'stay', 'stays'));
+    if (bookings > 0) parts.push(t('bookings', { count: bookings }));
+    if (stays > 0) parts.push(t('stays', { count: stays }));
 
-    const one = bookings + stays === 1;
     out.push(
       el('p', {
         class: 'trek-muted seg-hint',
-        text: `${parts.join(' and ')} ${one ? 'is' : 'are'} not attached to a day, so ${
-          one ? 'it' : 'they'
-        } cannot belong to any leg.`,
+        text: t('unassigned', { count: bookings + stays, items: listLabel(parts) }),
       }),
     );
   }
@@ -145,13 +143,13 @@ export function renderOverview(
   if (data.segments.length === 0) {
     node.append(
       el('div', { class: 'seg-empty' }, [
-        el('div', { class: 'trek-title', text: 'No legs yet' }),
+        el('div', { class: 'trek-title', text: t('noLegs') }),
         muted(
           data.dayCount === 0
-            ? 'Add some days to the trip first, then split them into legs.'
-            : 'Split this trip into legs to see its schedule, bookings and stays one destination at a time.',
+            ? t('noLegsNoDays')
+            : t('noLegsHint'),
         ),
-        data.dayCount === 0 ? null : button('Add the first leg', { variant: 'primary', onClick: actions.onCreate }),
+        data.dayCount === 0 ? null : button(t('addFirstLeg'), { variant: 'primary', onClick: actions.onCreate }),
       ]),
     );
     return;

@@ -1,7 +1,8 @@
 import { clear, el } from '../dom';
 import { handovers } from '../../src/shared/drift';
 import { colorFill } from '../../src/shared/palette';
-import { WEEKDAYS, dateParts, daysInMonth, mondayIndex, monthLabel, plural, shortDate } from '../../src/shared/format';
+import { dateParts, daysInMonth, mondayIndex } from '../../src/shared/format';
+import { monthLabel, shortDate, t, weekdays } from '../i18n';
 import type { OverviewDay, OverviewPayload, SegmentView } from '../../src/shared/types';
 
 /**
@@ -119,11 +120,11 @@ function cellNode(cell: CalendarCell, selectedId: number | null, onOpen: (id: nu
 
   const { segment, next } = cell;
   const title = [
-    segment ? (next ? `Travel day: ${segment.name} → ${next.name}` : segment.name) : 'Not in any leg',
-    `Day ${cell.pos}`,
+    segment ? (next ? t('travelDayTitle', { from: segment.name, to: next.name }) : segment.name) : t('notInAnyLeg'),
+    t('day', { day: cell.pos }),
     shortDate(cell.day?.date ?? null),
     cell.day?.title,
-    cell.day?.assignmentCount ? plural(cell.day.assignmentCount, 'place', 'places') : null,
+    cell.day?.assignmentCount ? t('places', { count: cell.day.assignmentCount }) : null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -153,7 +154,7 @@ function cellNode(cell: CalendarCell, selectedId: number | null, onOpen: (id: nu
     ...(target ? { on: { click: () => onOpen(target.id) } } : {}),
   }, [
     el('span', { class: 'seg-cal-date', text: String(cell.date) }),
-    el('span', { class: 'seg-cal-pos', text: `D${cell.pos}` }),
+    el('span', { class: 'seg-cal-pos', text: t('dayShort', { day: cell.pos }) }),
     cell.day?.assignmentCount
       ? el('span', {
           class: 'seg-cal-dots',
@@ -193,12 +194,12 @@ export function renderLegend(
       el('button', {
         class: `seg-legend-item${view.id === selectedId ? ' seg-legend-item--on' : ''}`,
         attrs: { type: 'button' },
-        title: `Open ${view.name}`,
+        title: t('openLeg', { name: view.name }),
         on: { click: () => onOpen(view.id) },
       }, [
           el('span', { class: 'seg-legend-dot', style: { backgroundColor: view.color } }),
         el('span', { text: view.name }),
-        el('span', { class: 'trek-faint', text: `${view.effLength}d` }),
+        el('span', { class: 'trek-faint', text: t('lengthShort', { count: view.effLength }) }),
       ]),
     );
   }
@@ -229,7 +230,7 @@ function renderOrdinalGrid(
   }
 
   node.append(
-    el('p', { class: 'trek-faint seg-hint', text: 'This trip has no dates yet, so days are shown by number.' }),
+    el('p', { class: 'trek-faint seg-hint', text: t('noDates') }),
     grid,
   );
 }
@@ -243,7 +244,7 @@ export function renderCalendar(
   clear(node);
 
   if (data.dayCount === 0) {
-    node.append(el('p', { class: 'trek-muted', text: 'This trip has no days yet.' }));
+    node.append(el('p', { class: 'trek-muted', text: t('noDays') }));
     return;
   }
 
@@ -258,12 +259,12 @@ export function renderCalendar(
       el('span', { class: 'trek-title', text: month.label }),
     ]);
 
-    const weekdays = el('div', { class: 'seg-cal-grid seg-cal-weekdays' });
-    for (const name of WEEKDAYS) weekdays.append(el('span', { class: 'trek-faint', text: name }));
+    const weekdayRow = el('div', { class: 'seg-cal-grid seg-cal-weekdays' });
+    for (const name of weekdays()) weekdayRow.append(el('span', { class: 'trek-faint', text: name }));
 
     const grid = el('div', { class: 'seg-cal-grid' });
     for (const cell of month.cells) grid.append(cellNode(cell, selectedId, onOpen));
 
-    node.append(el('div', { class: 'seg-cal-month' }, [head, weekdays, grid]));
+    node.append(el('div', { class: 'seg-cal-month' }, [head, weekdayRow, grid]));
   }
 }

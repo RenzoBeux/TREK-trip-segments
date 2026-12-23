@@ -7,6 +7,8 @@
  * visible message instead.
  */
 
+import { t } from './i18n';
+
 export interface TrekContext {
   /** Arrives as a STRING (PluginFrame.tsx, `tripId: string | null`) — never a number. */
   tripId?: string | null;
@@ -69,6 +71,7 @@ function reportMissingKit(): void {
   missingKitReported = true;
   const root = document.getElementById('seg-root');
   if (root) {
+    // Not translated: without the kit nothing ever sets the language.
     root.className = 'seg-boot-error';
     root.textContent =
       'Trip Segments could not reach TREK. The plugin was built without its design kit, so nothing on this tab can load. Reinstall or repack the plugin.';
@@ -123,15 +126,15 @@ export function messageFor(code: number | string): string {
   switch (code) {
     case 400:
     case 422:
-      return 'That leg is not valid. Check the days and name.';
+      return t('errorInvalid');
     case 401:
-      return 'Your session expired. Reload TREK and try again.';
+      return t('errorSession');
     case 404:
-      return 'This trip is no longer available.';
+      return t('errorTripGone');
     case 409:
-      return 'The legs changed somewhere else. Reloading.';
+      return t('errorConflict');
     default:
-      return 'Trip Segments did not respond. Try again.';
+      return t('errorUnknown');
   }
 }
 
